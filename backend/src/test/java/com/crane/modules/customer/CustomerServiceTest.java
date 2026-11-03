@@ -22,6 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -212,5 +213,33 @@ class CustomerServiceTest {
 
         assertEquals(20002, e.getCode());
         assertEquals("初始密码至少6位", e.getMessage());
+    }
+
+    /** 删除客户应停用其下登录账号并强制下线 */
+    @Test
+    void 删除客户应停用登录账号并强制下线() {
+        Customer customer = new Customer();
+        customer.setId(5L);
+        when(customerMapper.selectById(5L)).thenReturn(customer);
+
+        customerService.delete(5L, 1L);
+
+        verify(customerMapper).deleteById(5L);
+        verify(sysUserMapper).update(isNull(), any());
+    }
+
+    /** 删除联系人应停用其登录账号并强制下线 */
+    @Test
+    void 删除联系人应停用登录账号并强制下线() {
+        CustomerContact contact = new CustomerContact();
+        contact.setId(7L);
+        contact.setUserId(30L);
+        contact.setIsDefault(0);
+        when(contactMapper.selectById(7L)).thenReturn(contact);
+
+        customerService.deleteContact(7L, 1L);
+
+        verify(contactMapper).deleteById(7L);
+        verify(sysUserMapper).update(isNull(), any());
     }
 }

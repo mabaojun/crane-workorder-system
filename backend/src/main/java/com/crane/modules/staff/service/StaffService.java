@@ -1,6 +1,7 @@
 package com.crane.modules.staff.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.crane.common.exception.BizException;
 import com.crane.common.exception.ErrorCode;
 import com.crane.common.result.PageResult;
@@ -17,6 +18,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
@@ -77,13 +79,29 @@ public class StaffService {
     public Staff create(StaffUpsertRequest req, Long operatorId) {
         checkPosition(req.getPosition());
         checkStatus(req.getStatus());
-        checkPhoneUnique(req.getPhone(), null);
-        checkIdCardUnique(req.getIdCard(), null);
+
+        // 唯一索引不区分逻辑删除，必须先看已删除记录，否则插入时直接撞 uk_st_phone / uk_st_id_card
+        Staff phoneOwner = staffMapper.selectAnyByPhone(req.getPhone());
+        if (phoneOwner != null && !isDeleted(phoneOwner)) {
+            throw new BizException(ErrorCode.RESOURCE_STATUS_NOT_ALLOWED, "手机号已存在");
+        }
+        Staff idCardOwner = req.getIdCard() == null || req.getIdCard().isBlank()
+                ? null
+                : staffMapper.selectAnyByIdCard(req.getIdCard());
+        if (idCardOwner != null && !isDeleted(idCardOwner)) {
+            throw new BizException(ErrorCode.RESOURCE_STATUS_NOT_ALLOWED, "身份证号已存在");
+        }
+
+        // 命中已删除档案说明是同一人重新入职：恢复原档案，保留历史工单关联
+        Staff deleted = isDeleted(phoneOwner) ? phoneOwner : (isDeleted(idCardOwner) ? idCardOwner : null);
+        if (deleted != null) {
+            return restore(deleted, req, operatorId);
+        }
 
         Staff staff = new Staff();
         staff.setStaffNo(generateStaffNo());
         applyUpsert(staff, req);
-        staff.setStatus(req.getStatus() == null || req.getStatus().isBlank() ? "IDLE" : req.getStatus());
+        staff.setStatus(defaultStatus(req.getStatus()));
         staff.setCreatedBy(operatorId);
         staff.setUpdatedBy(operatorId);
         insertStaff(staff);
@@ -95,6 +113,34 @@ public class StaffService {
         }
         staff.setAdminRole(admin);
         return staff;
+    }
+
+    /** 恢复已逻辑删除的档案（同手机号 / 身份证重新入职），复用原 id 以保留历史工单关联 */
+    private Staff restore(Staff staff, StaffUpsertRequest req, Long operatorId) {
+        // MyBatis-Plus 的更新会自动追加 deleted = 0 条件，必须先用原生 SQL 解除逻辑删除
+        staffMapper.undeleteById(staff.getId());
+        staff.setDeleted(0);
+        staff.setStaffNo(generateStaffNo());
+        applyUpsert(staff, req);
+        staff.setStatus(defaultStatus(req.getStatus()));
+        staff.setUpdatedBy(operatorId);
+        staffMapper.updateById(staff);
+
+        boolean admin = Boolean.TRUE.equals(req.getAdminRole());
+        if (Boolean.TRUE.equals(req.getCreateAccount()) || admin) {
+            bindAccount(staff, req.getName(), req.getPhone(),
+                    normalizeInitialPassword(req.getInitialPassword()), operatorId, admin);
+        }
+        staff.setAdminRole(admin);
+        return staff;
+    }
+
+    private String defaultStatus(String status) {
+        return status == null || status.isBlank() ? "IDLE" : status;
+    }
+
+    private boolean isDeleted(Staff staff) {
+        return staff != null && Integer.valueOf(1).equals(staff.getDeleted());
     }
 
     /**
@@ -121,11 +167,15 @@ public class StaffService {
             user.setPhone(staff.getPhone());
             user.setUpdatedBy(operatorId);
             sysUserMapper.updateById(user);
-            // 管理员角色授予 / 回收（司机可一人多角色，主角色保持司机）
+            // 管理员角色与岗位主角色保持一致（司机兼管理员时主角色为司机，登录可选身份）
             if (Boolean.TRUE.equals(req.getAdminRole())) {
-                grantAdminRole(user, operatorId);
+                syncAdminRole(user, staff.getPosition(), true, operatorId);
             } else if (req.getAdminRole() != null) {
-                revokeAdminRole(user, operatorId);
+                syncAdminRole(user, staff.getPosition(), false, operatorId);
+            }
+            // 离职即账号失效：停用并强制下线，满足「离职/停用后账号自动失效」
+            if ("RESIGNED".equals(staff.getStatus())) {
+                disableAccount(user.getId(), operatorId, false);
             }
         } else if (Boolean.TRUE.equals(req.getAdminRole())) {
             // 尚未开通账号的员工直接设为管理员时，顺带创建账号
@@ -137,7 +187,7 @@ public class StaffService {
     }
 
     /**
-     * 逻辑删除员工档案（不物理删，离职档案保留）。
+     * 逻辑删除员工档案。同步停用绑定的登录账号并强制下线，避免档案删了账号还能登录。
      */
     @Transactional
     public void delete(Long id, Long operatorId) {
@@ -146,6 +196,9 @@ public class StaffService {
             throw new BizException(ErrorCode.STAFF_NOT_FOUND);
         }
         staffMapper.deleteById(id);
+        if (staff.getUserId() != null) {
+            disableAccount(staff.getUserId(), operatorId, true);
+        }
     }
 
     /**
@@ -153,13 +206,11 @@ public class StaffService {
      */
     private String generateStaffNo() {
         String prefix = "YG" + LocalDate.now().format(NO_DATE);
-        Staff max = staffMapper.selectOne(new LambdaQueryWrapper<Staff>()
-                .likeRight(Staff::getStaffNo, prefix)
-                .orderByDesc(Staff::getStaffNo)
-                .last("LIMIT 1"));
+        // 取号必须包含已逻辑删除记录，否则编号回退会撞唯一索引 uk_st_staff_no
+        String max = staffMapper.selectMaxStaffNo(prefix);
         int seq = 1;
-        if (max != null && max.getStaffNo().length() == prefix.length() + 4) {
-            seq = Integer.parseInt(max.getStaffNo().substring(prefix.length())) + 1;
+        if (max != null && max.length() == prefix.length() + 4) {
+            seq = Integer.parseInt(max.substring(prefix.length())) + 1;
         }
         if (seq <= 9999) {
             return prefix + String.format("%04d", seq);
@@ -208,10 +259,19 @@ public class StaffService {
             user.setUpdatedBy(operatorId);
             sysUserMapper.insert(user);
         } else if (admin) {
-            grantAdminRole(user, operatorId);
+            syncAdminRole(user, staff.getPosition(), true, operatorId);
+        }
+        // 员工被删除时账号已被停用并解绑，重新入职恢复同一账号的可用状态
+        boolean dirty = false;
+        if ("DISABLED".equals(user.getStatus()) && user.getStaffId() == null) {
+            user.setStatus(user.getPassword() == null ? "PENDING_BIND" : "ACTIVE");
+            dirty = true;
         }
         if (user.getStaffId() == null || !user.getStaffId().equals(staff.getId())) {
             user.setStaffId(staff.getId());
+            dirty = true;
+        }
+        if (dirty) {
             user.setUpdatedBy(operatorId);
             sysUserMapper.updateById(user);
         }
@@ -243,31 +303,67 @@ public class StaffService {
                 || parseAdditionalRoles(user).contains(ADMIN_ROLE_ID);
     }
 
-    /** 追加管理员附加角色；已是管理员则幂等跳过 */
-    private void grantAdminRole(SysUser user, Long operatorId) {
-        if (hasAdminRole(user)) {
+    /**
+     * 同步管理员角色与岗位主角色：
+     * 司机兼管理员 → 主角色司机 + 附加管理员（小程序登录可选身份）；
+     * 非司机岗位的管理员 → 主角色管理员，附加角色不再保留管理员；
+     * 回收管理员 → 主角色若为管理员则降级为司机，避免账号失去可用身份。
+     */
+    private void syncAdminRole(SysUser user, String position, boolean admin, Long operatorId) {
+        boolean driverPrimary = "DRIVER".equals(position);
+        List<Long> extras = parseAdditionalRoles(user);
+        boolean changed = false;
+
+        if (admin) {
+            long expectedPrimary = driverPrimary ? DRIVER_ROLE_ID : ADMIN_ROLE_ID;
+            if (!Long.valueOf(expectedPrimary).equals(user.getRoleId())) {
+                user.setRoleId(expectedPrimary);
+                changed = true;
+            }
+            if (driverPrimary) {
+                if (!extras.contains(ADMIN_ROLE_ID)) {
+                    extras.add(ADMIN_ROLE_ID);
+                    changed = true;
+                }
+            } else if (extras.remove(ADMIN_ROLE_ID)) {
+                changed = true;
+            }
+        } else {
+            if (Long.valueOf(ADMIN_ROLE_ID).equals(user.getRoleId())) {
+                user.setRoleId(DRIVER_ROLE_ID);
+                changed = true;
+            }
+            if (extras.remove(ADMIN_ROLE_ID)) {
+                changed = true;
+            }
+        }
+        if (!changed) {
             return;
         }
-        List<Long> extras = parseAdditionalRoles(user);
-        extras.add(ADMIN_ROLE_ID);
-        user.setAdditionalRoleIds(joinRoleIds(extras));
+        user.setAdditionalRoleIds(extras.isEmpty() ? null : joinRoleIds(extras));
+        // 角色变更后强制下线，让新权限立即生效，避免旧令牌继续以管理员身份操作
+        user.setForceLogoutAt(LocalDateTime.now());
         user.setUpdatedBy(operatorId);
-        sysUserMapper.updateById(user);
+        // updateById 会忽略 null 字段，附加角色清空必须用 UpdateWrapper 才能真正写入
+        sysUserMapper.update(null, new UpdateWrapper<SysUser>()
+                .eq("id", user.getId())
+                .set("role_id", user.getRoleId())
+                .set("additional_role_ids", user.getAdditionalRoleIds())
+                .set("force_logout_at", user.getForceLogoutAt())
+                .set("updated_by", operatorId));
     }
 
-    /** 回收管理员角色；若管理员为主角色则降级为司机，避免账号失去可用身份 */
-    private void revokeAdminRole(SysUser user, Long operatorId) {
-        List<Long> extras = parseAdditionalRoles(user);
-        boolean changed = extras.remove(ADMIN_ROLE_ID);
-        if (Long.valueOf(ADMIN_ROLE_ID).equals(user.getRoleId())) {
-            user.setRoleId(DRIVER_ROLE_ID);
-            changed = true;
+    /** 停用登录账号并强制下线；unbindStaff=true 时同步解除员工绑定 */
+    private void disableAccount(Long userId, Long operatorId, boolean unbindStaff) {
+        UpdateWrapper<SysUser> update = new UpdateWrapper<SysUser>()
+                .eq("id", userId)
+                .set("status", "DISABLED")
+                .set("force_logout_at", LocalDateTime.now())
+                .set("updated_by", operatorId);
+        if (unbindStaff) {
+            update.set("staff_id", null);
         }
-        if (changed) {
-            user.setAdditionalRoleIds(extras.isEmpty() ? null : joinRoleIds(extras));
-            user.setUpdatedBy(operatorId);
-            sysUserMapper.updateById(user);
-        }
+        sysUserMapper.update(null, update);
     }
 
     private List<Long> parseAdditionalRoles(SysUser user) {
@@ -333,11 +429,10 @@ public class StaffService {
     }
 
     private void checkPhoneUnique(String phone, Long excludeId) {
-        Long count = staffMapper.selectCount(new LambdaQueryWrapper<Staff>()
-                .eq(Staff::getPhone, phone)
-                .ne(excludeId != null, Staff::getId, excludeId));
-        if (count != null && count > 0) {
-            throw new BizException(ErrorCode.RESOURCE_STATUS_NOT_ALLOWED, "手机号已存在");
+        Staff any = staffMapper.selectAnyByPhone(phone);
+        if (any != null && !any.getId().equals(excludeId)) {
+            throw new BizException(ErrorCode.RESOURCE_STATUS_NOT_ALLOWED,
+                    isDeleted(any) ? "手机号已被已删除人员占用，请用该手机号重新添加以恢复档案" : "手机号已存在");
         }
     }
 
@@ -345,11 +440,10 @@ public class StaffService {
         if (idCard == null || idCard.isBlank()) {
             return;
         }
-        Long count = staffMapper.selectCount(new LambdaQueryWrapper<Staff>()
-                .eq(Staff::getIdCard, idCard)
-                .ne(excludeId != null, Staff::getId, excludeId));
-        if (count != null && count > 0) {
-            throw new BizException(ErrorCode.RESOURCE_STATUS_NOT_ALLOWED, "身份证号已存在");
+        Staff any = staffMapper.selectAnyByIdCard(idCard);
+        if (any != null && !any.getId().equals(excludeId)) {
+            throw new BizException(ErrorCode.RESOURCE_STATUS_NOT_ALLOWED,
+                    isDeleted(any) ? "身份证号已被已删除人员占用，请用该身份证号重新添加以恢复档案" : "身份证号已存在");
         }
     }
 

@@ -46,9 +46,9 @@ public class WorkOrderStateMachine {
             CANCELLED, Set.of(PENDING_ACCEPT, PENDING_ARRIVE, IN_PROGRESS, SUSPENDED)
     );
 
-    /** 内部状态 → 客户可见状态映射 */
+    /** 内部状态 → 客户可见状态映射（PENDING_ARRIVE 为司机已接单待到场） */
     private static final Map<String, String> VISIBLE_STATUS_MAPPING = Map.of(
-            PENDING_ARRIVE, "DISPATCHED",
+            PENDING_ARRIVE, "ACCEPTED",
             IN_PROGRESS, "STARTED",
             SUSPENDED, "PAUSED",
             COMPLETED, "FINISHED",

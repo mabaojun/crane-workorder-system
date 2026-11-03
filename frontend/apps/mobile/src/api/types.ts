@@ -31,7 +31,9 @@ export interface WorkOrder {
   /** 接单截止时间（超时触发报警） */
   acceptDeadlineAt?: string
   startedAt?: string
+  suspendedAt?: string
   completedAt?: string
+  cancelledAt?: string
   /** 下单备注 */
   remark?: string
   status: string

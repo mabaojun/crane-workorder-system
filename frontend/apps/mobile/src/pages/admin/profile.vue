@@ -3,6 +3,7 @@
 import { computed } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import RoleTabbar from '../../components/RoleTabbar.vue'
+import ComplianceFooter from '../../components/ComplianceFooter.vue'
 import { useAuthStore } from '../../stores/auth'
 import { toastError } from '../../utils'
 
@@ -72,6 +73,8 @@ onShow(async () => {
     </view>
 
     <button class="adm-btn plain-danger" @tap="onLogout">退出登录</button>
+
+    <ComplianceFooter />
 
     <RoleTabbar role="admin" current="pages/admin/profile" />
   </view>

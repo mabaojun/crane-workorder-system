@@ -985,9 +985,15 @@ public class WorkOrderService {
 
     // ==================== 状态记录 ====================
 
-    /** 状态变更记录分页倒序 */
+    /** 状态变更记录分页倒序；客户仅可查看本人关联工单 */
     public PageResult<WorkOrderStatusLog> statusLogs(Long id, int pageNum, int pageSize) {
-        mustGetOrder(id);
+        WorkOrder order = mustGetOrder(id);
+        AuthContext ctx = AuthContext.get();
+        if (ctx != null && ctx.isCustomer()
+                && (order.getCustomerId() == null || !order.getCustomerId().equals(ctx.getCustomerId()))) {
+            // 客户越权按不存在处理，避免暴露他人工单流转信息
+            throw new BizException(ErrorCode.NOT_FOUND);
+        }
         validatePage(pageNum, pageSize);
         LambdaQueryWrapper<WorkOrderStatusLog> wrapper = new LambdaQueryWrapper<WorkOrderStatusLog>()
                 .eq(WorkOrderStatusLog::getOrderId, id);

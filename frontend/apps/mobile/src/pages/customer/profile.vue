@@ -3,6 +3,7 @@
 import { computed } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import SectionCard from '../../components/SectionCard.vue'
+import ComplianceFooter from '../../components/ComplianceFooter.vue'
 import RoleTabbar from '../../components/RoleTabbar.vue'
 import { useAuthStore } from '../../stores/auth'
 import { toastError } from '../../utils'
@@ -58,6 +59,7 @@ function goAgreement() {
 
     <view class="footer">
       <text class="agreement" @tap="goAgreement">用户协议与隐私政策</text>
+      <ComplianceFooter />
     </view>
 
     <RoleTabbar role="customer" current="pages/customer/profile" />
@@ -155,7 +157,9 @@ function goAgreement() {
 .footer {
   margin-top: auto;
   display: flex;
-  justify-content: center;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
   padding: 12px 0 calc(12px + env(safe-area-inset-bottom));
 }
 .agreement {

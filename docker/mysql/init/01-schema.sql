@@ -1069,6 +1069,8 @@ INSERT INTO sys_config (config_key, config_value, value_type, group_name, descri
     ('system.company_name',      '济南诚重吊装有限公司',     'STRING', 'system', '公司名称，隐私政策与页脚展示'),
     ('system.copyright',         '济南诚重吊装有限公司',     'STRING', 'system', '页脚版权文案'),
     ('system.logo_text',         '诚重',                     'STRING', 'system', '无 Logo 图片时的文字标识'),
+    ('system.icp_owner',         '济南鼎一盛吊装有限公司',     'STRING', 'system', '网站首页备案展示：主办单位名称（备案主体）'),
+    ('system.icp_code',          '鲁ICP备2026066534号',        'STRING', 'system', '网站首页备案展示：ICP 备案号，点击跳转工信部备案查询'),
     ('map.amap.web_key',         '',                         'STRING', 'map',    '高德 Web 服务 Key（后端逆地理/搜索代理用，不下发前端）'),
     ('map.amap.jsapi_key',       '',                         'STRING', 'map',    '高德 JSAPI Key（H5/后台地图渲染用，可下发前端）'),
     ('map.amap.security_jscode', '',                         'STRING', 'map',    '高德 JSAPI 安全密钥（配合 jsapi_key，可下发前端）'),

@@ -3,6 +3,7 @@
 import { computed, ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import { getBranding, loadBranding } from '@crane/shared/api/branding'
+import ComplianceFooter from '../../components/ComplianceFooter.vue'
 import { useAuthStore } from '../../stores/auth'
 import { toastError, toastOk } from '../../utils'
 
@@ -240,6 +241,7 @@ function cancelBind() {
 
     <view class="footer">
       <text class="agreement" @click="goAgreement">用户协议与隐私政策</text>
+      <ComplianceFooter />
     </view>
 
     <!-- 一人多角色：登录后选择本次进入身份 -->
@@ -433,7 +435,9 @@ function cancelBind() {
   margin-top: auto;
   padding: 24px 0 calc(24px + env(safe-area-inset-bottom));
   display: flex;
-  justify-content: center;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
 }
 .agreement {
   font-size: 13px;

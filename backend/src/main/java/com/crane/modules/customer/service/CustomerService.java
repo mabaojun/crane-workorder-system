@@ -1,6 +1,7 @@
 package com.crane.modules.customer.service;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.crane.common.exception.BizException;
 import com.crane.common.exception.ErrorCode;
 import com.crane.common.result.PageResult;
@@ -20,6 +21,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.Set;
@@ -107,7 +109,7 @@ public class CustomerService {
     }
 
     /**
-     * 逻辑删除客户档案。
+     * 逻辑删除客户档案；同步停用该客户下的登录账号并强制下线，避免删档后仍可登录下单。
      */
     @Transactional
     public void delete(Long id, Long operatorId) {
@@ -116,6 +118,11 @@ public class CustomerService {
             throw new BizException(ErrorCode.CUSTOMER_NOT_FOUND);
         }
         customerMapper.deleteById(id);
+        sysUserMapper.update(null, new UpdateWrapper<SysUser>()
+                .eq("customer_id", id)
+                .set("status", "DISABLED")
+                .set("force_logout_at", LocalDateTime.now())
+                .set("updated_by", operatorId));
     }
 
     /**
@@ -243,6 +250,15 @@ public class CustomerService {
         }
         boolean wasDefault = contact.getIsDefault() != null && contact.getIsDefault() == 1;
         customerContactMapper.deleteById(contactId);
+        // 联系人删除即账号失效：停用并强制下线，并解除联系人绑定
+        if (contact.getUserId() != null) {
+            sysUserMapper.update(null, new UpdateWrapper<SysUser>()
+                    .eq("id", contact.getUserId())
+                    .set("status", "DISABLED")
+                    .set("force_logout_at", LocalDateTime.now())
+                    .set("contact_id", null)
+                    .set("updated_by", operatorId));
+        }
         if (wasDefault) {
             List<CustomerContact> remain = customerContactMapper.selectList(new LambdaQueryWrapper<CustomerContact>()
                     .eq(CustomerContact::getCustomerId, contact.getCustomerId())

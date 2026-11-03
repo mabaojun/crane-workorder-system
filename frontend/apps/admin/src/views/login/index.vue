@@ -29,6 +29,10 @@
       <p v-if="error" class="login-error">{{ error }}</p>
     </el-card>
     <p class="login-copyright">{{ copyright }}</p>
+    <p class="login-icp">
+      <span>{{ icpOwnerText }}</span>
+      <a :href="ICP_URL" target="_blank" rel="noopener noreferrer">{{ icpCodeText }}</a>
+    </p>
   </div>
 </template>
 
@@ -36,7 +40,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '../../stores/auth'
-import { getBranding, loadBranding, systemName } from '@crane/shared/api/branding'
+import { getBranding, icpCode, icpOwner, ICP_URL, loadBranding, systemName } from '@crane/shared/api/branding'
 
 const router = useRouter()
 const auth = useAuthStore()
@@ -49,8 +53,15 @@ const error = ref('')
 const sysName = computed(() => systemName())
 const logoText = computed(() => getBranding()['system.logo_text'] || '吊装')
 const copyright = computed(() => getBranding()['system.copyright'] || getBranding()['system.company_name'] || '')
+// 备案信息：按管局要求展示在网站首页（登录页）底部，备案号可跳转工信部核验
+const icpOwnerText = ref(icpOwner())
+const icpCodeText = ref(icpCode())
 
-onMounted(() => loadBranding())
+onMounted(async () => {
+  await loadBranding()
+  icpOwnerText.value = icpOwner()
+  icpCodeText.value = icpCode()
+})
 
 async function onSubmit() {
   if (!username.value || !password.value) {
@@ -96,4 +107,14 @@ async function onSubmit() {
 .login-btn { width: 100%; }
 .login-error { color: var(--danger); font-size: 13px; text-align: center; margin: 12px 0 0; }
 .login-copyright { color: var(--sub); font-size: 12px; }
+.login-icp {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0 0;
+  color: var(--sub);
+  font-size: 12px;
+}
+.login-icp a { color: var(--sub); text-decoration: none; }
+.login-icp a:hover { text-decoration: underline; }
 </style>

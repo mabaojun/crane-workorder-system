@@ -2,15 +2,16 @@
 // 客户端工单详情（T-33）：状态步骤条 + 工单信息 + 异常公开卡 + 完成后评价
 import { computed, ref } from 'vue'
 import { onLoad, onShow } from '@dcloudio/uni-app'
+import dayjs from 'dayjs'
 import StatusTag from '../../components/StatusTag.vue'
 import EmptyState from '../../components/EmptyState.vue'
 import SectionCard from '../../components/SectionCard.vue'
 import { getOrderDetail, listExceptionReports, submitReview } from '../../api/modules/biz'
 import type { ExceptionRecord, WorkOrder } from '../../api/types'
 import { VEHICLE_TYPE_LABEL } from '@crane/shared'
-import { fmtDateTime, fmtTimeWithDayHint, toastError, toastOk } from '../../utils'
+import { fmtDateTime, fmtTime, fmtTimeWithDayHint, toastError, toastOk } from '../../utils'
 
-const STEPS = ['已派单', '已接单', '进行中', '已完成']
+const STEPS = ['已派单', '已接单', '司机到场', '已完成']
 const STEP_INDEX: Record<string, number> = {
   DISPATCHED: 0,
   ACCEPTED: 1,
@@ -28,6 +29,41 @@ const loading = ref(true)
 const stepIndex = computed(() => {
   if (!order.value) return -1
   return STEP_INDEX[order.value.customerVisibleStatus] ?? -1
+})
+
+/** 各节点发生时间：派单=建单时间、接单、到场（司机签到开工）、完成 */
+const stepTimes = computed(() => {
+  const o = order.value
+  if (!o) return ['', '', '', '']
+  return [o.createdAt, o.acceptedAt, o.startedAt, o.completedAt].map((v) => {
+    if (!v) return ''
+    const d = dayjs(v)
+    if (!d.isValid()) return ''
+    return d.isSame(dayjs(), 'day') ? d.format('HH:mm') : d.format('MM-DD HH:mm')
+  })
+})
+
+/** 当前进展提示：司机接单、到场、暂停、完成等状态白话说明 */
+const progressTip = computed(() => {
+  const o = order.value
+  if (!o) return ''
+  const at = (v?: string, tpl = 'HH:mm') => (v ? ` · ${fmtTime(v, tpl)}` : '')
+  switch (o.customerVisibleStatus) {
+    case 'DISPATCHED':
+      return '已派单，等待司机接单'
+    case 'ACCEPTED':
+      return `司机已接单，正在前往现场${at(o.acceptedAt)}`
+    case 'STARTED':
+      return `司机已到场，任务开始执行${at(o.startedAt)}`
+    case 'PAUSED':
+      return `任务暂停，等待恢复${at(o.suspendedAt, 'MM-DD HH:mm')}`
+    case 'FINISHED':
+      return `任务已完成${at(o.completedAt, 'MM-DD HH:mm')}`
+    case 'CANCELLED':
+      return '任务已取消'
+    default:
+      return ''
+  }
 })
 
 // ---- 评价 ----
@@ -103,11 +139,21 @@ const EXC_STATUS: Record<string, string> = {
     <EmptyState v-else-if="!order" text="工单不存在或无权查看" />
 
     <template v-else>
+      <!-- 当前进展提示：让客户一眼看到司机接单/到场等关键节点 -->
+      <view
+        v-if="progressTip && stepIndex >= 0"
+        class="progress-tip"
+        :class="{ active: stepIndex === 2, done: stepIndex === 3 }"
+      >
+        <text>{{ progressTip }}</text>
+      </view>
+
       <!-- 步骤条 -->
       <view v-if="stepIndex >= 0" class="steps">
         <view v-for="(s, i) in STEPS" :key="s" class="step" :class="{ done: i <= stepIndex }">
           <view class="dot" />
-          <text>{{ s }}</text>
+          <text class="step-label">{{ s }}</text>
+          <text v-if="stepTimes[i]" class="step-time">{{ stepTimes[i] }}</text>
           <view v-if="i < STEPS.length - 1" class="bar" :class="{ done: i < stepIndex }" />
         </view>
       </view>
@@ -125,6 +171,7 @@ const EXC_STATUS: Record<string, string> = {
         <view class="title">{{ order.taskName || '吊装任务' }}</view>
         <view class="row"><text class="k">施工地址</text><text>{{ order.address || '-' }}</text></view>
         <view class="row"><text class="k">计划开始</text><text>{{ fmtTimeWithDayHint(order.expectedStartAt) }}</text></view>
+        <view v-if="order.startedAt" class="row"><text class="k">到场时间</text><text>{{ fmtDateTime(order.startedAt) }}</text></view>
         <view class="row link-row" @tap="callDriver">
           <text class="k">司机</text>
           <text>{{ order.staffName || '-' }}</text>
@@ -200,6 +247,27 @@ const EXC_STATUS: Record<string, string> = {
   padding: 18px 16px;
   display: flex;
 }
+.progress-tip {
+  background: #eef5ff;
+  border: 1px solid #d6e6ff;
+  color: #1e4f9c;
+  border-radius: var(--radius);
+  padding: 12px 14px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.progress-tip.active {
+  background: linear-gradient(135deg, #e8f1ff, #eafaf7);
+  border-color: #b9d8ff;
+  color: #0b4fd6;
+  font-weight: 600;
+}
+.progress-tip.done {
+  background: #f0fdf8;
+  border-color: #c9f0e0;
+  color: #0f7a5a;
+  font-weight: 600;
+}
 .step {
   flex: 1;
   position: relative;
@@ -228,6 +296,17 @@ const EXC_STATUS: Record<string, string> = {
   background: var(--line);
 }
 .step.done {
+  color: var(--brand);
+}
+.step-label {
+  font-size: 13px;
+}
+.step-time {
+  font-size: 11px;
+  color: var(--sub);
+  font-variant-numeric: tabular-nums;
+}
+.step.done .step-time {
   color: var(--brand);
 }
 .step.done .dot {

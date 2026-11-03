@@ -15,7 +15,7 @@ export function createApp() {
     clientType: CLIENT_TYPE,
     baseURL: API_BASE_URL,
     // 小程序运行环境无 fetch，注入 uni.request 适配；H5 保持默认 fetch
-    requestAdapter: CLIENT_TYPE === 'mp' ? uniRequestAdapter : undefined,
+    requestAdapter: CLIENT_TYPE === 'mp' || typeof fetch === 'undefined' ? uniRequestAdapter : undefined,
     onUnauthorized: () => {
       const auth = useAuthStore()
       auth.handleUnauthorized()

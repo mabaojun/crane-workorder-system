@@ -52,7 +52,7 @@ class WorkOrderStateMachineTest {
         stateMachine.transition(order, "PENDING_ARRIVE", 1L, "司机接单");
 
         assertThat(order.getStatus()).isEqualTo("PENDING_ARRIVE");
-        assertThat(order.getCustomerVisibleStatus()).isEqualTo("DISPATCHED");
+        assertThat(order.getCustomerVisibleStatus()).isEqualTo("ACCEPTED");
         verify(workOrderMapper).updateById(order);
         ArgumentCaptor<WorkOrderStatusLog> captor = ArgumentCaptor.forClass(WorkOrderStatusLog.class);
         verify(statusLogMapper).insert(captor.capture());

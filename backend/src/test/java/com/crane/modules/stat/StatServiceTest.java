@@ -39,6 +39,7 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -355,7 +356,10 @@ class StatServiceTest {
         assertEquals("HIGH", list.get(1).getLevel());
         assertTrue(list.get(1).isPinned());
         assertEquals("鲁D22222", list.get(1).getPlateNo());
-        assertTrue(list.get(1).getSummary().startsWith("审车已过期 5 天"));
+        // 审车到期日按自然月推算，不同月份天数会导致过期天数不等于 5，按实际日期计算期望值
+        long overdueDays = ChronoUnit.DAYS.between(
+                inspection.getInspectionDate().plusMonths(6), LocalDate.now());
+        assertTrue(list.get(1).getSummary().startsWith("审车已过期 " + overdueDays + " 天"));
     }
 
     /** 车辆地图：缺坐标工单不产出点位，命中未到场 / 未签到规则时打报警标记 */

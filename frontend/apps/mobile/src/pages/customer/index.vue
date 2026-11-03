@@ -52,6 +52,7 @@ function goDetail(o: WorkOrder) {
           :order="o"
           status-key="customerVisibleStatus"
           highlight
+          show-progress
           @tap="goDetail(o)"
         />
       </view>

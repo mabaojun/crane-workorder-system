@@ -3,6 +3,7 @@
 import { computed, ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import SectionCard from '../../components/SectionCard.vue'
+import ComplianceFooter from '../../components/ComplianceFooter.vue'
 import RoleTabbar from '../../components/RoleTabbar.vue'
 import { useAuthStore } from '../../stores/auth'
 import { toastError } from '../../utils'
@@ -144,6 +145,8 @@ async function onLogout() {
     </SectionCard>
 
     <button class="logout" @click="onLogout">退出登录</button>
+
+    <ComplianceFooter />
 
     <RoleTabbar role="driver" current="pages/driver/profile" />
   </view>

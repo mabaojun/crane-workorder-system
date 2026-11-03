@@ -473,9 +473,27 @@ public class AuthService {
                 .last("LIMIT 1"));
     }
 
-    /** 冻结 / 停用账号拒绝登录与绑定 */
+    /**
+     * 账号可登录校验：账号自身状态 + 绑定档案有效性。
+     * 员工档案删除 / 离职（RESIGNED）、客户或联系人档案删除后，账号自动失效（10005）。
+     */
     private void checkStatusEnabled(SysUser user) {
         if (STATUS_FROZEN.equals(user.getStatus()) || STATUS_DISABLED.equals(user.getStatus())) {
+            throw new BizException(ErrorCode.ACCOUNT_DISABLED);
+        }
+        if (user.getStaffId() != null) {
+            List<Map<String, Object>> rows = jdbcTemplate.queryForList(
+                    "SELECT status FROM biz_staff WHERE id = ? AND deleted = 0", user.getStaffId());
+            if (rows.isEmpty() || "RESIGNED".equals(rows.get(0).get("status"))) {
+                throw new BizException(ErrorCode.ACCOUNT_DISABLED);
+            }
+        }
+        if (user.getCustomerId() != null && jdbcTemplate.queryForList(
+                "SELECT id FROM biz_customer WHERE id = ? AND deleted = 0", user.getCustomerId()).isEmpty()) {
+            throw new BizException(ErrorCode.ACCOUNT_DISABLED);
+        }
+        if (user.getContactId() != null && jdbcTemplate.queryForList(
+                "SELECT id FROM biz_customer_contact WHERE id = ? AND deleted = 0", user.getContactId()).isEmpty()) {
             throw new BizException(ErrorCode.ACCOUNT_DISABLED);
         }
     }
