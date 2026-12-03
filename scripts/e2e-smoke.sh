@@ -11,6 +11,14 @@ TS=$(date +%s)
 CUST_PHONE="139$((TS % 100000000))"
 STAFF_PHONE="138$((TS % 100000000))"
 
+# 用例日期一律相对当天生成，避免写死日期过期导致转单/建单被判「预计开始时间早于当前时间」
+# day_at <天数偏移> <HH:MM:SS> → yyyy-mm-ddTHH:MM:SS+08:00（兼容 macOS 与 GNU date）
+day_at() {
+  local d
+  d=$(date -v+"$1"d +%F 2>/dev/null || date -d "+$1 days" +%F)
+  printf '%sT%s+08:00' "$d" "$2"
+}
+
 req() { # req <desc> <method> <path> <token> <body-json>
   local desc="$1" method="$2" path="$3" token="$4" body="$5"
   local args=(-s -X "$method" "$BASE$path" -H 'Content-Type: application/json' -H 'X-Client: admin' -H "Idempotency-Key: e2e-$TS-$RANDOM$RANDOM")
@@ -55,12 +63,12 @@ req "发送客户验证码" POST /auth/sms-code "" "{\"phone\":\"$CUST_PHONE\",\
 SMSG=$(jq_get data debugCode)
 req "客户验证码登录" POST /auth/sms-login "" "{\"phone\":\"$CUST_PHONE\",\"smsCode\":\"$SMSG\"}"
 CUST=$(jq_get data accessToken)
-req "客户提报需求单" POST /demand/orders "$CUST" "{\"source\":\"CUSTOMER_MP\",\"contactName\":\"E2E联系人\",\"contactPhone\":\"$CUST_PHONE\",\"address\":\"济南市历下区经十路E2E测试点位$TS\",\"longitude\":117.12,\"latitude\":36.71,\"description\":\"吊装钢结构一批\",\"craneTonnage\":25,\"cargoWeight\":8,\"estimatedDays\":1.5,\"expectedStartAt\":\"2026-12-01T09:00:00+08:00\"}"
+req "客户提报需求单" POST /demand/orders "$CUST" "{\"source\":\"CUSTOMER_MP\",\"contactName\":\"E2E联系人\",\"contactPhone\":\"$CUST_PHONE\",\"address\":\"济南市历下区经十路E2E测试点位$TS\",\"longitude\":117.12,\"latitude\":36.71,\"description\":\"吊装钢结构一批\",\"craneTonnage\":25,\"cargoWeight\":8,\"estimatedDays\":1.5,\"expectedStartAt\":\"$(day_at 7 09:00:00)\"}"
 DID=$(jq_get data id)
 
 echo "== 5. 复核与转工单 =="
 req "管理员复核通过" POST /demand/orders/$DID/review "$ADMIN" '{"approve":true,"reviewRemark":"复核通过"}'
-req "需求单转工单" POST /demand/orders/$DID/convert "$ADMIN" "{\"staffId\":$SID,\"vehicleId\":$(docker exec ${E2E_MYSQL_CONTAINER:-crane-mysql-dev} mysql --default-character-set=utf8mb4 -u${E2E_MYSQL_USER:-crane} -p${E2E_MYSQL_PW:-crane123} crane_workorder -N -e "SELECT id FROM biz_vehicle ORDER BY id DESC LIMIT 1;" 2>/dev/null | tr -d ' \n'),\"planStartAt\":\"2026-12-01T09:00:00+08:00\",\"craneTonnage\":25,\"cargoWeightTon\":8,\"estimatedDays\":2,\"remark\":\"E2E转单\"}"
+req "需求单转工单" POST /demand/orders/$DID/convert "$ADMIN" "{\"staffId\":$SID,\"vehicleId\":$(docker exec ${E2E_MYSQL_CONTAINER:-crane-mysql-dev} mysql --default-character-set=utf8mb4 -u${E2E_MYSQL_USER:-crane} -p${E2E_MYSQL_PW:-crane123} crane_workorder -N -e "SELECT id FROM biz_vehicle ORDER BY id DESC LIMIT 1;" 2>/dev/null | tr -d ' \n'),\"planStartAt\":\"$(day_at 7 09:00:00)\",\"craneTonnage\":25,\"cargoWeightTon\":8,\"estimatedDays\":2,\"remark\":\"E2E转单\"}"
 OID=$(jq_get data convertedOrderId)
 EST_DAYS=$(docker exec ${E2E_MYSQL_CONTAINER:-crane-mysql-dev} mysql --default-character-set=utf8mb4 -u${E2E_MYSQL_USER:-crane} -p${E2E_MYSQL_PW:-crane123} crane_workorder -N -e "SELECT estimated_days FROM biz_work_order WHERE id=$OID;" 2>/dev/null | tr -d ' \n')
 if [ "$EST_DAYS" = "2.0" ]; then PASS=$((PASS+1)); echo "PASS  预计使用时长转单落库(2天)"; else FAIL=$((FAIL+1)); echo "FAIL  预计使用时长落库=$EST_DAYS 期望 2.0"; fi
@@ -92,7 +100,7 @@ if [ "$code" = "10001" ]; then PASS=$((PASS+1)); echo "PASS  无令牌访问被�
 
 echo "== 11. 地图选点与密码登录 =="
 # 无定位无照片签到（定位/照片强制开关默认关闭，测试阶段不限制）
-req "创建开关验证单" POST /work-order/orders "$ADMIN" "{\"taskName\":\"开关验证单\",\"source\":\"DIRECT\",\"customerId\":$CID,\"staffId\":$SID,\"vehicleId\":$(docker exec ${E2E_MYSQL_CONTAINER:-crane-mysql-dev} mysql --default-character-set=utf8mb4 -u${E2E_MYSQL_USER:-crane} -p${E2E_MYSQL_PW:-crane123} crane_workorder -N -e "SELECT id FROM biz_vehicle WHERE status='IDLE' AND deleted=0 ORDER BY id DESC LIMIT 1;" 2>/dev/null | tr -d ' \n'),\"planStartAt\":\"2026-12-08T09:00:00+08:00\",\"address\":\"开关测试点位\",\"longitude\":117.12,\"latitude\":36.71,\"cargoName\":\"测试\",\"cargoQty\":1,\"cargoWeightTon\":1,\"craneTonnage\":25}"
+req "创建开关验证单" POST /work-order/orders "$ADMIN" "{\"taskName\":\"开关验证单\",\"source\":\"DIRECT\",\"customerId\":$CID,\"staffId\":$SID,\"vehicleId\":$(docker exec ${E2E_MYSQL_CONTAINER:-crane-mysql-dev} mysql --default-character-set=utf8mb4 -u${E2E_MYSQL_USER:-crane} -p${E2E_MYSQL_PW:-crane123} crane_workorder -N -e "SELECT id FROM biz_vehicle WHERE status='IDLE' AND deleted=0 ORDER BY id DESC LIMIT 1;" 2>/dev/null | tr -d ' \n'),\"planStartAt\":\"$(day_at 14 09:00:00)\",\"address\":\"开关测试点位\",\"longitude\":117.12,\"latitude\":36.71,\"cargoName\":\"测试\",\"cargoQty\":1,\"cargoWeightTon\":1,\"craneTonnage\":25}"
 SOID=$(jq_get data orderId)
 req "开关单司机接单" POST /dispatch/orders/$SOID/accept "$DRIVER" "{}"
 req "无定位无照片签到(开关关闭)" POST /attendance/check-in "$DRIVER" "{\"orderId\":$SOID}"
@@ -132,7 +140,7 @@ DRIVER2=$(jq_get data accessToken)
 # 退单专用车辆：历史轮次遗留车状态不可控（多为 BUSY），自建确保 IDLE 可派
 req "创建退单专用车辆" POST /staff/vehicles "$ADMIN" "{\"plateNo\":\"鲁W$((TS%10000))E2\",\"model\":\"徐工XCT25\",\"type\":\"CRANE\",\"tonnage\":25}"
 WVID=$(jq_get data id)
-req "创建退单验证单" POST /work-order/orders "$ADMIN" "{\"taskName\":\"退单验证单\",\"source\":\"DIRECT\",\"customerId\":$CID,\"staffId\":$SID2,\"vehicleId\":$WVID,\"planStartAt\":\"2026-12-09T09:00:00+08:00\",\"address\":\"退单测试点位\",\"longitude\":117.12,\"latitude\":36.71,\"cargoName\":\"测试\",\"cargoQty\":1,\"cargoWeightTon\":1,\"craneTonnage\":25}"
+req "创建退单验证单" POST /work-order/orders "$ADMIN" "{\"taskName\":\"退单验证单\",\"source\":\"DIRECT\",\"customerId\":$CID,\"staffId\":$SID2,\"vehicleId\":$WVID,\"planStartAt\":\"$(day_at 15 09:00:00)\",\"address\":\"退单测试点位\",\"longitude\":117.12,\"latitude\":36.71,\"cargoName\":\"测试\",\"cargoQty\":1,\"cargoWeightTon\":1,\"craneTonnage\":25}"
 WOID=$(jq_get data orderId)
 req "退单验证单司机接单" POST /dispatch/orders/$WOID/accept "$DRIVER2" "{}"
 req "司机接单后发起退单" POST /dispatch/orders/$WOID/withdraw "$DRIVER2" '{"reasonType":"ABILITY_MISMATCH"}'
@@ -192,7 +200,7 @@ FSTATUS=$(jq_get data status)
 if [ "$FSTATUS" = "COMPLETED" ]; then PASS=$((PASS+1)); echo "PASS  暂停态终止后工单 COMPLETED"; else FAIL=$((FAIL+1)); echo "FAIL  终止后工单状态=$FSTATUS"; fi
 
 echo "== 15. 任务名自动生成与货物重量选填 =="
-req "创建自动命名单(无任务名/无货物重量)" POST /work-order/orders "$ADMIN" "{\"taskName\":\"\",\"source\":\"DIRECT\",\"customerId\":$CID,\"staffId\":$SID,\"vehicleId\":$(docker exec ${E2E_MYSQL_CONTAINER:-crane-mysql-dev} mysql --default-character-set=utf8mb4 -u${E2E_MYSQL_USER:-crane} -p${E2E_MYSQL_PW:-crane123} crane_workorder -N -e "SELECT id FROM biz_vehicle WHERE status='IDLE' AND deleted=0 ORDER BY id DESC LIMIT 1;" 2>/dev/null | tr -d ' \n'),\"planStartAt\":\"2026-12-10T09:00:00+08:00\",\"address\":\"自动命名测试点位\",\"longitude\":117.12,\"latitude\":36.71,\"cargoName\":\"测试\",\"cargoQty\":1,\"craneTonnage\":25}"
+req "创建自动命名单(无任务名/无货物重量)" POST /work-order/orders "$ADMIN" "{\"taskName\":\"\",\"source\":\"DIRECT\",\"customerId\":$CID,\"staffId\":$SID,\"vehicleId\":$(docker exec ${E2E_MYSQL_CONTAINER:-crane-mysql-dev} mysql --default-character-set=utf8mb4 -u${E2E_MYSQL_USER:-crane} -p${E2E_MYSQL_PW:-crane123} crane_workorder -N -e "SELECT id FROM biz_vehicle WHERE status='IDLE' AND deleted=0 ORDER BY id DESC LIMIT 1;" 2>/dev/null | tr -d ' \n'),\"planStartAt\":\"$(day_at 16 09:00:00)\",\"address\":\"自动命名测试点位\",\"longitude\":117.12,\"latitude\":36.71,\"cargoName\":\"测试\",\"cargoQty\":1,\"craneTonnage\":25}"
 AOID=$(jq_get data orderId)
 req "查询自动命名工单" GET /work-order/orders/$AOID "$ADMIN" ""
 TASK=$(jq_get data taskName)
@@ -227,8 +235,14 @@ print("YES" if d.get("type")=="LIFT" and d.get("liftHeight")==20 and d.get("tonn
 ')
 if [ "$LIFT_OK" = "YES" ]; then PASS=$((PASS+1)); echo "PASS  举升车规格回填(高度20/吨位空)"; else FAIL=$((FAIL+1)); echo "FAIL  举升车规格回填"; fi
 # req 只认 code=0 为 PASS，负向用例单独判定
-NEG1=$(curl -s -X POST "$BASE/staff/vehicles" -H 'Content-Type: application/json' -H 'X-Client: admin' -H "Authorization: Bearer $ADMIN" -H "Idempotency-Key: e2e-$TS-neg1" -d "{\"plateNo\":\"鲁L$((TS%10000))E8\",\"type\":\"LIFT\"}" | python3 -c 'import sys,json;print(json.load(sys.stdin).get("code"))')
-if [ "$NEG1" = "20001" ]; then PASS=$((PASS+1)); echo "PASS  举升车缺高度返回20001"; else FAIL=$((FAIL+1)); echo "FAIL  举升车缺高度 code=$NEG1"; fi
+# 规格属性已改为选填（半挂/重挂等种类无吨位/高度），缺高度应放行而非 20001；建完即删避免残留
+NEG1_OUT=$(curl -s -X POST "$BASE/staff/vehicles" -H 'Content-Type: application/json' -H 'X-Client: admin' -H "Authorization: Bearer $ADMIN" -H "Idempotency-Key: e2e-$TS-neg1" -d "{\"plateNo\":\"鲁L$((TS%10000))E8\",\"type\":\"LIFT\"}")
+NEG1=$(echo "$NEG1_OUT" | python3 -c 'import sys,json;print(json.load(sys.stdin).get("code"))')
+if [ "$NEG1" = "0" ]; then
+  PASS=$((PASS+1)); echo "PASS  举升车缺高度按选填放行"
+  NEG1_ID=$(echo "$NEG1_OUT" | python3 -c 'import sys,json;print(json.load(sys.stdin)["data"]["id"])')
+  req "清理缺高度举升车" DELETE /staff/vehicles/$NEG1_ID "$ADMIN" ""
+else FAIL=$((FAIL+1)); echo "FAIL  举升车缺高度 code=$NEG1"; fi
 NEG2=$(curl -s -X PATCH "$BASE/staff/vehicles/$LVID/status" -H 'Content-Type: application/json' -H 'X-Client: admin' -H "Authorization: Bearer $ADMIN" -H "Idempotency-Key: e2e-$TS-neg2" -d '{"status":"BUSY"}' | python3 -c 'import sys,json;print(json.load(sys.stdin).get("code"))')
 if [ "$NEG2" = "40004" ]; then PASS=$((PASS+1)); echo "PASS  管理员手动设作业中返回40004"; else FAIL=$((FAIL+1)); echo "FAIL  手动设作业中 code=$NEG2"; fi
 req "管理员改维保" PATCH /staff/vehicles/$LVID/status "$ADMIN" '{"status":"MAINTENANCE"}'
@@ -263,12 +277,12 @@ if [ "$HASNA" = "YES" ]; then PASS=$((PASS+1)); echo "PASS  报警含超时未�
 docker exec ${E2E_MYSQL_CONTAINER:-crane-mysql-dev} mysql --default-character-set=utf8mb4 -u${E2E_MYSQL_USER:-crane} -p${E2E_MYSQL_PW:-crane123} crane_workorder -e "UPDATE biz_work_order SET status='COMPLETED', accept_deadline_at=NULL WHERE id=$ALOID;" >/dev/null 2>&1
 req "接单底线还原120分钟" PUT /system/configs/order.accept_lead_minutes "$ADMIN" '{"configValue":"120"}'
 
-# BUSY 车时段校验：第 12 节退单后 WVID 车保持 BUSY（占用退单单，预计 2026-12-09T09:00 开工）
+# BUSY 车时段校验：第 12 节退单后 WVID 车保持 BUSY（占用退单单，预计基线 +15 天 09:00 开工）
 # 同一 6 小时段内建单应拒绝（40002 时间冲突），时段充裕应放行（当前忙不代表派单时刻忙）
-CONFLICT_MSG=$(curl -s -X POST "$BASE/work-order/orders" -H 'Content-Type: application/json' -H 'X-Client: admin' -H "Authorization: Bearer $ADMIN" -H "Idempotency-Key: e2e-$TS-vconf" -d "{\"taskName\":\"时段冲突验证\",\"source\":\"DIRECT\",\"customerId\":$CID,\"staffId\":$SID2,\"vehicleId\":$WVID,\"planStartAt\":\"2026-12-09T12:00:00+08:00\",\"address\":\"冲突验证点位\",\"longitude\":117.12,\"latitude\":36.71,\"cargoName\":\"测试\",\"cargoQty\":1,\"cargoWeightTon\":1,\"craneTonnage\":25}")
+CONFLICT_MSG=$(curl -s -X POST "$BASE/work-order/orders" -H 'Content-Type: application/json' -H 'X-Client: admin' -H "Authorization: Bearer $ADMIN" -H "Idempotency-Key: e2e-$TS-vconf" -d "{\"taskName\":\"时段冲突验证\",\"source\":\"DIRECT\",\"customerId\":$CID,\"staffId\":$SID2,\"vehicleId\":$WVID,\"planStartAt\":\"$(day_at 15 12:00:00)\",\"address\":\"冲突验证点位\",\"longitude\":117.12,\"latitude\":36.71,\"cargoName\":\"测试\",\"cargoQty\":1,\"cargoWeightTon\":1,\"craneTonnage\":25}")
 CONFLICT_CODE=$(echo "$CONFLICT_MSG" | python3 -c 'import sys,json;print(json.load(sys.stdin).get("code"))')
 if [ "$CONFLICT_CODE" = "40002" ] && echo "$CONFLICT_MSG" | grep -q "时间冲突"; then PASS=$((PASS+1)); echo "PASS  BUSY车6小时段内建单被拒(40002+时间冲突)"; else FAIL=$((FAIL+1)); echo "FAIL  BUSY车时段冲突 code=$CONFLICT_MSG"; fi
-req "BUSY车时段充裕建单放行" POST /work-order/orders "$ADMIN" "{\"taskName\":\"时段充裕验证\",\"source\":\"DIRECT\",\"customerId\":$CID,\"staffId\":$SID2,\"vehicleId\":$WVID,\"planStartAt\":\"2026-12-09T20:00:00+08:00\",\"address\":\"充裕验证点位\",\"longitude\":117.12,\"latitude\":36.71,\"cargoName\":\"测试\",\"cargoQty\":1,\"cargoWeightTon\":1,\"craneTonnage\":25}"
+req "BUSY车时段充裕建单放行" POST /work-order/orders "$ADMIN" "{\"taskName\":\"时段充裕验证\",\"source\":\"DIRECT\",\"customerId\":$CID,\"staffId\":$SID2,\"vehicleId\":$WVID,\"planStartAt\":\"$(day_at 15 20:00:00)\",\"address\":\"充裕验证点位\",\"longitude\":117.12,\"latitude\":36.71,\"cargoName\":\"测试\",\"cargoQty\":1,\"cargoWeightTon\":1,\"craneTonnage\":25}"
 BUSY_OK_OID=$(jq_get data orderId)
 docker exec ${E2E_MYSQL_CONTAINER:-crane-mysql-dev} mysql --default-character-set=utf8mb4 -u${E2E_MYSQL_USER:-crane} -p${E2E_MYSQL_PW:-crane123} crane_workorder -e "UPDATE biz_work_order SET status='CANCELLED' WHERE id=$BUSY_OK_OID; UPDATE biz_vehicle SET status='IDLE', current_order_id=NULL WHERE id=$WVID;" >/dev/null 2>&1
 
@@ -276,12 +290,12 @@ docker exec ${E2E_MYSQL_CONTAINER:-crane-mysql-dev} mysql --default-character-se
 
 echo "== 18. 突发插单闭环（同班组借调：A 进行中 → 派 B → 暂停 A → 执行 B → 回签 A）=="
 # 前置：WVID 车已被置回 IDLE，DRIVER2 为空闲司机
-req "插单-建任务A" POST /work-order/orders "$ADMIN" "{\"taskName\":\"插单任务A\",\"source\":\"DIRECT\",\"customerId\":$CID,\"staffId\":$SID2,\"vehicleId\":$WVID,\"planStartAt\":\"2026-12-20T09:00:00+08:00\",\"address\":\"插单A点位\",\"longitude\":117.12,\"latitude\":36.71,\"cargoName\":\"测试\",\"cargoQty\":1,\"cargoWeightTon\":1,\"craneTonnage\":25}"
+req "插单-建任务A" POST /work-order/orders "$ADMIN" "{\"taskName\":\"插单任务A\",\"source\":\"DIRECT\",\"customerId\":$CID,\"staffId\":$SID2,\"vehicleId\":$WVID,\"planStartAt\":\"$(day_at 26 09:00:00)\",\"address\":\"插单A点位\",\"longitude\":117.12,\"latitude\":36.71,\"cargoName\":\"测试\",\"cargoQty\":1,\"cargoWeightTon\":1,\"craneTonnage\":25}"
 A_OID=$(jq_get data orderId)
 req "插单-司机接A" POST /dispatch/orders/$A_OID/accept "$DRIVER2" '{}'
 req "插单-司机签A(进行中)" POST /attendance/check-in "$DRIVER2" "{\"orderId\":$A_OID,\"longitude\":117.12,\"latitude\":36.71,\"photoUrls\":[\"/files/e2e/ins-a-$TS.jpg\"]}"
 # 同车同司机建 B（与 A 同一 6 小时段）：同班组插单豁免应放行
-req "插单-同班组建任务B豁免放行" POST /work-order/orders "$ADMIN" "{\"taskName\":\"插单任务B\",\"source\":\"DIRECT\",\"customerId\":$CID,\"staffId\":$SID2,\"vehicleId\":$WVID,\"planStartAt\":\"2026-12-20T11:00:00+08:00\",\"address\":\"插单B点位\",\"longitude\":117.12,\"latitude\":36.71,\"cargoName\":\"测试\",\"cargoQty\":1,\"cargoWeightTon\":1,\"craneTonnage\":25}"
+req "插单-同班组建任务B豁免放行" POST /work-order/orders "$ADMIN" "{\"taskName\":\"插单任务B\",\"source\":\"DIRECT\",\"customerId\":$CID,\"staffId\":$SID2,\"vehicleId\":$WVID,\"planStartAt\":\"$(day_at 26 11:00:00)\",\"address\":\"插单B点位\",\"longitude\":117.12,\"latitude\":36.71,\"cargoName\":\"测试\",\"cargoQty\":1,\"cargoWeightTon\":1,\"craneTonnage\":25}"
 B_OID=$(jq_get data orderId)
 req "插单-司机接B" POST /dispatch/orders/$B_OID/accept "$DRIVER2" '{}'
 # 未暂停 A 直接签 B：司机互斥 30001（司机先取舍）
