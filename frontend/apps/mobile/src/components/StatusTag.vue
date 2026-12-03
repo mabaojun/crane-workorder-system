@@ -23,7 +23,15 @@ const COLOR: Record<string, string> = {
   CONVERTED: '#059669',
   REJECTED: '#dc2626',
   APPROVED: '#059669',
-  CLOSED: '#64748b'
+  CLOSED: '#64748b',
+  // 资源状态（车辆 / 人员）：资源看板与调度场景复用
+  IDLE: '#059669',
+  BUSY: '#1a6bff',
+  BUSY_THIRD: '#7c3aed',
+  MAINTENANCE: '#d97706',
+  DISABLED: '#64748b',
+  AWAY: '#d97706',
+  RESIGNED: '#94a3b8'
 }
 
 const text = computed(

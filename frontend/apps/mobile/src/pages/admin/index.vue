@@ -10,7 +10,7 @@ import { pageDemands } from '@crane/shared/api/demand'
 import { pageExceptions } from '@crane/shared/api/exception'
 import { pagePendingRedispatch } from '@crane/shared/api/dispatch'
 import { pageWorkOrders, type WorkOrder } from '@crane/shared/api/workorder'
-import { fetchStatAlarms, type StatAlarmItem } from '@crane/shared/api/stat'
+import { fetchStatAlarms, fetchStatusBoard, type StatAlarmItem } from '@crane/shared/api/stat'
 
 const auth = useAuthStore()
 const loading = ref(false)
@@ -24,6 +24,14 @@ const stats = reactive({
   exceptionPending: 0,
   redispatch: 0,
   inProgress: 0
+})
+
+// 资源状态：空闲 / 作业中的车辆与司机数，供下工单时快速判断可派资源
+const resources = reactive({
+  vehicleIdle: 0,
+  vehicleBusy: 0,
+  staffIdle: 0,
+  staffBusy: 0
 })
 
 const totalPending = computed(
@@ -74,6 +82,16 @@ async function load() {
     }),
     safe('进行中工单', pageWorkOrders({ status: 'IN_PROGRESS', pageNum: 1, pageSize: 5 }), (r) => {
       activeOrders.value = r.list ?? []
+    }),
+    safe('资源状态', fetchStatusBoard(), (b) => {
+      const vehicles = b.vehicles ?? []
+      const drivers = (b.staff ?? []).filter((s) => s.position === 'DRIVER' && s.status !== 'RESIGNED')
+      resources.vehicleIdle = vehicles.filter((v) => v.status === 'IDLE').length
+      resources.vehicleBusy = vehicles.filter(
+        (v) => v.status === 'BUSY' || v.status === 'BUSY_THIRD' || !!v.currentOrder
+      ).length
+      resources.staffIdle = drivers.filter((s) => s.status === 'IDLE' && !s.currentOrder).length
+      resources.staffBusy = drivers.filter((s) => s.status === 'BUSY' || !!s.currentOrder).length
     })
   ])
   loading.value = false
@@ -132,6 +150,36 @@ function alarmLevel(level: string) {
         <uni-icons type="mic" size="14" color="#a5f3fc" />
         <text>语音说单</text>
       </view>
+    </view>
+
+    <!-- 资源状态：车辆与人员是否可派，点进可直接带资源开单 -->
+    <view class="res-entry" @tap="go('/pages/admin/resources')">
+      <view class="res-entry-head">
+        <view class="res-entry-title">
+          <uni-icons type="staff" size="16" color="#0e7490" />
+          <text>车辆与人员状态</text>
+        </view>
+        <text class="res-entry-link">查看全部 ›</text>
+      </view>
+      <view class="res-entry-metrics">
+        <view class="res-entry-metric">
+          <text class="res-entry-num ok">{{ resources.vehicleIdle }}</text>
+          <text class="res-entry-label">空闲车辆</text>
+        </view>
+        <view class="res-entry-metric">
+          <text class="res-entry-num">{{ resources.vehicleBusy }}</text>
+          <text class="res-entry-label">作业车辆</text>
+        </view>
+        <view class="res-entry-metric">
+          <text class="res-entry-num ok">{{ resources.staffIdle }}</text>
+          <text class="res-entry-label">空闲司机</text>
+        </view>
+        <view class="res-entry-metric">
+          <text class="res-entry-num">{{ resources.staffBusy }}</text>
+          <text class="res-entry-label">作业司机</text>
+        </view>
+      </view>
+      <text class="res-entry-note">空闲资源可一键带入开单，作业中可查看当前工单</text>
     </view>
 
     <view v-if="errors.length" class="adm-error">
@@ -288,6 +336,70 @@ function alarmLevel(level: string) {
   color: #a5f3fc;
   font-size: 12px;
 }
+/* 资源状态卡片：下工单前的可派资源速览 */
+.res-entry {
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  padding: 14px;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+}
+.res-entry:active {
+  border-color: #7dd3fc;
+}
+.res-entry-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.res-entry-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 700;
+  color: #0f172a;
+}
+.res-entry-link {
+  font-size: 12px;
+  color: #0e7490;
+}
+.res-entry-metrics {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+.res-entry-metric {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 4px;
+  border-radius: 10px;
+  background: #f8fafc;
+  text-align: center;
+}
+.res-entry-num {
+  display: block;
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: #0f172a;
+  font-variant-numeric: tabular-nums;
+}
+.res-entry-num.ok {
+  color: #059669;
+}
+.res-entry-label {
+  display: block;
+  font-size: 11px;
+  color: #64748b;
+}
+.res-entry-note {
+  display: block;
+  margin-top: 8px;
+  font-size: 11px;
+  color: #94a3b8;
+}
+
 /* 待办卡片点击态与跳转箭头 */
 .adm-stat.clickable:active {
   border-color: #7dd3fc;

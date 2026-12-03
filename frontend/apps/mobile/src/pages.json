@@ -150,6 +150,15 @@
       }
     },
     {
+      "path": "pages/admin/resources",
+      "style": {
+        "navigationBarTitleText": "车辆与人员状态",
+        "navigationBarBackgroundColor": "#0b1f3a",
+        "navigationBarTextStyle": "white",
+        "enablePullDownRefresh": true
+      }
+    },
+    {
       "path": "pages/admin/profile",
       "style": {
         "navigationBarTitleText": "我的",

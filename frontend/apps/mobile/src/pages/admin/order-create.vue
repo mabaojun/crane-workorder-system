@@ -73,7 +73,7 @@ const vehicleLabels = computed(() =>
 )
 const placeLabels = computed(() => places.value.map((p) => p.placeName))
 
-interface VoiceOrderPrefill {
+interface OrderPrefill {
   customerId?: number | null
   customerName?: string | null
   staffId?: number | null
@@ -177,12 +177,8 @@ function onPicked(p: MapPickResult) {
   toastOk('已选择点位')
 }
 
-/** 应用一句话下工单解析结果（仅消费一次） */
-function applyVoicePrefill() {
-  const prefill = uni.getStorageSync('voice_order_prefill') as VoiceOrderPrefill | ''
-  if (!prefill) return
-  uni.removeStorageSync('voice_order_prefill')
-
+/** 一次性回填通道：语音说单与资源看板共用，进入表单后立即消费，避免重复套用 */
+function applyPrefill(prefill: OrderPrefill, message: string) {
   let idx = prefill.customerId != null
     ? customers.value.findIndex((c) => c.id === prefill.customerId)
     : -1
@@ -190,7 +186,7 @@ function applyVoicePrefill() {
     idx = customers.value.findIndex((c) => c.name === prefill.customerName)
   }
   if (idx >= 0) customerIndex.value = idx
-  // 语音回填客户后同步带出企业联系人，默认选中默认联系人
+  // 回填客户后同步带出企业联系人，默认选中默认联系人
   if (idx >= 0) loadContacts()
 
   idx = prefill.staffId != null ? staffList.value.findIndex((s) => s.id === prefill.staffId) : -1
@@ -226,7 +222,23 @@ function applyVoicePrefill() {
   if (prefill.cargoWeight != null) cargoWeight.value = String(prefill.cargoWeight)
   if (prefill.cargoName) cargoName.value = prefill.cargoName
   if (prefill.remark) remark.value = prefill.remark
-  toastOk('已按语音解析结果填充，请核对')
+  toastOk(message)
+}
+
+/** 应用一句话下工单解析结果（仅消费一次） */
+function applyVoicePrefill() {
+  const prefill = uni.getStorageSync('voice_order_prefill') as OrderPrefill | ''
+  if (!prefill) return
+  uni.removeStorageSync('voice_order_prefill')
+  applyPrefill(prefill, '已按语音解析结果填充，请核对')
+}
+
+/** 应用资源看板带入的空闲车辆 / 司机（仅消费一次） */
+function applyResourcePrefill() {
+  const prefill = uni.getStorageSync('resource_order_prefill') as OrderPrefill | ''
+  if (!prefill) return
+  uni.removeStorageSync('resource_order_prefill')
+  applyPrefill(prefill, '已带入所选车辆/司机，请补充客户与地址')
 }
 
 async function submit() {
@@ -300,6 +312,7 @@ async function submit() {
 onShow(async () => {
   await loadOptions()
   applyVoicePrefill()
+  applyResourcePrefill()
 })
 
 /** 语音说单：作为新建工单的辅助录入方式，解析后仍回到本表单核对下发 */
