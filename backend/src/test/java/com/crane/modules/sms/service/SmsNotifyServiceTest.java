@@ -128,6 +128,7 @@ class SmsNotifyServiceTest {
         Customer customer = new Customer();
         customer.setId(5L);
         customer.setName("济南澳海炭素");
+        customer.setPhone("13900000005");
         when(customerMapper.selectById(5L)).thenReturn(customer);
 
         service.onOrderDispatched(order(), 9L);
@@ -136,6 +137,7 @@ class SmsNotifyServiceTest {
         verify(smsSender).send(captor.capture());
         assertEquals("13800000002", captor.getValue().phone());
         assertTrue(captor.getValue().content().contains("请及时接单"));
+        assertTrue(captor.getValue().params().contains("13900000005"));
     }
 
     @Test
@@ -167,6 +169,8 @@ class SmsNotifyServiceTest {
         assertEquals("TPL_ACCEPT", captor.getValue().templateId());
         assertTrue(captor.getValue().params().contains("张三"));
         assertTrue(captor.getValue().params().contains("鲁A12345"));
+        assertTrue(captor.getValue().params().contains("钢结构吊装"));
+        assertTrue(captor.getValue().params().contains("平阴县某工地"));
         assertTrue(captor.getValue().content().contains("接单成功"));
     }
 
