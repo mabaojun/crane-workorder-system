@@ -258,7 +258,7 @@ async function submit() {
     <view class="card">
       <view class="card-head">
         <text class="card-title">联系人</text>
-        <text class="card-sub">点选常用联系人，或手动填写</text>
+        <text class="card-sub">点选常用联系人，或<text class="card-link" @tap="clearContactPreset">自定义填写</text></text>
       </view>
       <scroll-view v-if="contacts.length" scroll-x class="contact-scroll" :show-scrollbar="false">
         <view class="contact-chips">
@@ -549,6 +549,10 @@ async function submit() {
   font-size: 11px;
   color: #94a3b8;
 }
+.card-link {
+  color: #1a6bff;
+  font-weight: 600;
+}
 
 /* 联系人 */
 .contact-scroll {
@@ -562,8 +566,8 @@ async function submit() {
 }
 .contact-chip {
   flex: none;
-  min-width: 118px;
-  max-width: 168px;
+  min-width: 100px;
+  max-width: 150px;
   padding: 9px 12px;
   border: 1px solid #e2e8f0;
   border-radius: 12px;
@@ -740,14 +744,14 @@ async function submit() {
   padding-top: 4px;
 }
 .tonnage-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
 }
 .tonnage-chip {
-  min-width: 62px;
-  min-height: 38px;
-  padding: 0 10px;
+  min-width: 0;
+  min-height: 36px;
+  padding: 0 4px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -900,6 +904,8 @@ async function submit() {
 
 /* 提交 */
 .submit {
+  width: 100%;
+  box-sizing: border-box;
   margin-top: 2px;
   height: 52px;
   line-height: 52px;
