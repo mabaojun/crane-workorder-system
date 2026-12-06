@@ -44,6 +44,12 @@ public class DemandConvertRequest {
     /** 结算主体：ENTERPRISE 企业客户主体（管理员工单创建入口手动选择企业客户名称）/PERSONAL 个人结算；缺省带入需求单值 */
     private String settlementType;
 
+    /** 施工点位经度：可选，转单时管理员可地图校准；缺省沿用需求单提报坐标 */
+    private BigDecimal longitude;
+
+    /** 施工点位纬度：可选，须与经度同时提供 */
+    private BigDecimal latitude;
+
     /** 任务备注 */
     @NotBlank(message = "任务备注不能为空")
     private String remark;

@@ -42,10 +42,10 @@ public class WorkOrderCreateRequest {
     @Size(max = 255, message = "address 最长 255")
     private String address;
 
-    @NotNull(message = "longitude 必填")
+    /** 选填：施工点位经度；有坐标时司机端可导航、签到可核算到场距离 */
     private BigDecimal longitude;
 
-    @NotNull(message = "latitude 必填")
+    /** 选填：施工点位纬度；须与经度同时提供 */
     private BigDecimal latitude;
 
     /** 选填：货物名称 */

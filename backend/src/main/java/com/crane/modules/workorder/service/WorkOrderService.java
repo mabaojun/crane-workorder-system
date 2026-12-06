@@ -157,6 +157,10 @@ public class WorkOrderService {
         if (command.getPlanStartAt() == null) {
             throw new BizException(ErrorCode.PARAM_MISSING, "planStartAt 必填");
         }
+        // 施工点位：地址必填；经纬度为选填（需求单转单可能无坐标），提供时须成对
+        if ((command.getLongitude() == null) != (command.getLatitude() == null)) {
+            throw new BizException(ErrorCode.PARAM_INVALID, "施工点位经纬度须同时提供");
+        }
         // 客户必须存在
         Customer customer = customerMapper.selectById(command.getCustomerId());
         if (customer == null) {

@@ -225,8 +225,12 @@ public class DemandService {
                 req.getVehicleType() != null ? req.getVehicleType() : demand.getVehicleType());
         cmd.setVehicleType(vehicleType);
         cmd.setAddress(demand.getAddress());
-        cmd.setLongitude(demand.getLongitude());
-        cmd.setLatitude(demand.getLatitude());
+        // 施工点位：转单时可地图校准并覆盖；未提供沿用需求单提报坐标（需求单允许无坐标）
+        if ((req.getLongitude() == null) != (req.getLatitude() == null)) {
+            throw new BizException(ErrorCode.PARAM_MISSING, "施工点位经纬度须同时提供");
+        }
+        cmd.setLongitude(req.getLongitude() != null ? req.getLongitude() : demand.getLongitude());
+        cmd.setLatitude(req.getLatitude() != null ? req.getLatitude() : demand.getLatitude());
         cmd.setCargoWeightTon(req.getCargoWeightTon());
         if ("CRANE".equals(vehicleType)) {
             cmd.setCraneTonnage(req.getCraneTonnage() != null ? req.getCraneTonnage() : demand.getCraneTonnage());

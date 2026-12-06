@@ -17,17 +17,20 @@ import com.crane.modules.workorder.service.WorkOrderService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
@@ -185,5 +188,57 @@ class DemandServiceTest {
 
         BizException e = assertThrows(BizException.class, () -> demandService.getDetail(1L));
         assertEquals(40001, e.getCode());
+    }
+
+    @Test
+    void 转工单需求单无坐标时允许为空() {
+        loginAs("ADMIN", null);
+        DemandOrder demand = new DemandOrder();
+        demand.setId(1L);
+        demand.setStatus("REVIEWING");
+        demand.setAddress("澳海碳素");
+        when(demandOrderMapper.selectById(1L)).thenReturn(demand);
+        when(workOrderService.create(any(WorkOrderCreateCommand.class), eq(9L))).thenReturn(new WorkOrder());
+
+        DemandConvertRequest req = new DemandConvertRequest();
+        req.setStaffId(2L);
+        req.setVehicleId(3L);
+        req.setPlanStartAt(LocalDateTime.now().plusDays(1));
+        req.setRemark("需求单无坐标转单");
+
+        demandService.convert(1L, req, 9L);
+
+        ArgumentCaptor<WorkOrderCreateCommand> captor = ArgumentCaptor.forClass(WorkOrderCreateCommand.class);
+        verify(workOrderService).create(captor.capture(), eq(9L));
+        assertNull(captor.getValue().getLongitude());
+        assertNull(captor.getValue().getLatitude());
+    }
+
+    @Test
+    void 转工单可用地图校准坐标覆盖需求单坐标() {
+        loginAs("ADMIN", null);
+        DemandOrder demand = new DemandOrder();
+        demand.setId(1L);
+        demand.setStatus("REVIEWING");
+        demand.setAddress("澳海碳素");
+        demand.setLongitude(new BigDecimal("116.1000000"));
+        demand.setLatitude(new BigDecimal("36.1000000"));
+        when(demandOrderMapper.selectById(1L)).thenReturn(demand);
+        when(workOrderService.create(any(WorkOrderCreateCommand.class), eq(9L))).thenReturn(new WorkOrder());
+
+        DemandConvertRequest req = new DemandConvertRequest();
+        req.setStaffId(2L);
+        req.setVehicleId(3L);
+        req.setPlanStartAt(LocalDateTime.now().plusDays(1));
+        req.setLongitude(new BigDecimal("116.4802491"));
+        req.setLatitude(new BigDecimal("36.2017746"));
+        req.setRemark("转单时地图校准");
+
+        demandService.convert(1L, req, 9L);
+
+        ArgumentCaptor<WorkOrderCreateCommand> captor = ArgumentCaptor.forClass(WorkOrderCreateCommand.class);
+        verify(workOrderService).create(captor.capture(), eq(9L));
+        assertEquals(new BigDecimal("116.4802491"), captor.getValue().getLongitude());
+        assertEquals(new BigDecimal("36.2017746"), captor.getValue().getLatitude());
     }
 }

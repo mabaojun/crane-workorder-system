@@ -63,6 +63,10 @@ export interface DemandConvertRequest {
   estimatedDays?: number
   /** 结算主体：ENTERPRISE 企业客户主体（可改选企业客户名）/ PERSONAL 个人结算 */
   settlementType?: string
+  /** 施工点位经度：可选，转单时地图校准；缺省沿用需求单提报坐标 */
+  longitude?: number
+  /** 施工点位纬度：可选，须与经度同时提供 */
+  latitude?: number
   remark: string
 }
 

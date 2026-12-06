@@ -5,6 +5,8 @@ import { onLoad, onShow } from '@dcloudio/uni-app'
 import dayjs from 'dayjs'
 import StatusTag from '../../components/StatusTag.vue'
 import BottomSheet from '../../components/BottomSheet.vue'
+import MapPicker from '../../components/MapPicker.vue'
+import type { MapPickResult } from '../../components/MapPicker.vue'
 import {
   convertDemand,
   getDemand,
@@ -111,6 +113,9 @@ const craneTonnage = ref('')
 const cargoWeight = ref('')
 const estimatedDays = ref('')
 const convertRemark = ref('')
+/** 施工点位：默认带需求单坐标；需求单无坐标时可地图校准后随转单下发 */
+const convertCoords = ref<{ longitude: number; latitude: number } | null>(null)
+const showConvertMap = ref(false)
 
 const canHandle = computed(
   () => !!demand.value && ['PENDING', 'REVIEWING'].includes(demand.value.status)
@@ -165,6 +170,10 @@ function initConvertForm(d: DemandOrder) {
   cargoWeight.value = d.cargoWeight != null ? String(d.cargoWeight) : ''
   estimatedDays.value = d.estimatedDays != null ? String(d.estimatedDays) : ''
   convertRemark.value = d.description || ''
+  convertCoords.value =
+    d.longitude != null && d.latitude != null
+      ? { longitude: d.longitude, latitude: d.latitude }
+      : null
   const start = d.expectedStartAt ? dayjs(d.expectedStartAt) : dayjs().add(1, 'day').hour(8).minute(0)
   const safeStart = start.isBefore(dayjs()) ? dayjs().add(1, 'day').hour(8).minute(0) : start
   planDate.value = safeStart.format('YYYY-MM-DD')
@@ -229,6 +238,13 @@ function openConvert() {
     return
   }
   showConvert.value = true
+}
+
+/** 转单地图校准：需求单无坐标时补点位，有坐标时可微调 */
+function onConvertMapPicked(p: MapPickResult) {
+  convertCoords.value = { longitude: p.lng, latitude: p.lat }
+  showConvertMap.value = false
+  toastOk('已选择施工点位')
 }
 
 /** 应用一句话下工单解析结果（仅消费一次） */
@@ -355,6 +371,8 @@ async function submitConvert() {
       craneTonnage: isCraneVehicle.value ? tonnage : undefined,
       cargoWeightTon: cargoWeight.value ? Number(cargoWeight.value) : undefined,
       estimatedDays: estimatedDays.value ? Number(estimatedDays.value) : undefined,
+      longitude: convertCoords.value?.longitude,
+      latitude: convertCoords.value?.latitude,
       remark: convertRemark.value.trim() || demand.value.description || '需求单转工单'
     })
     uni.hideLoading()
@@ -576,6 +594,17 @@ onShow(async () => {
         </view>
 
         <view class="adm-field">
+          <text class="adm-label">施工点位</text>
+          <view class="adm-picker" @tap="showConvertMap = true">
+            <text :class="{ placeholder: !convertCoords }">
+              {{ convertCoords ? `已定位（${convertCoords.longitude.toFixed(5)}, ${convertCoords.latitude.toFixed(5)}）` : '未定位，点此地图选点（可选）' }}
+            </text>
+            <view class="arrow" />
+          </view>
+          <text class="point-hint">{{ demand?.address || '未填地址' }}</text>
+        </view>
+
+        <view class="adm-field">
           <text class="adm-label">任务备注</text>
           <textarea v-model="convertRemark" class="adm-textarea" :maxlength="500" placeholder="填写任务备注" />
         </view>
@@ -586,6 +615,14 @@ onShow(async () => {
       </view>
     </BottomSheet>
 
+    <MapPicker
+      v-if="showConvertMap"
+      :initial-lng="convertCoords?.longitude"
+      :initial-lat="convertCoords?.latitude"
+      @confirm="onConvertMapPicked"
+      @close="showConvertMap = false"
+    />
+
     <!-- 图片附件预览 -->
     <view v-if="previewVisible" class="preview-mask" @tap="closePreview">
       <image :src="previewUrl" mode="aspectFit" class="preview-image" @tap.stop />
@@ -595,6 +632,12 @@ onShow(async () => {
 </template>
 
 <style scoped>
+.point-hint {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  color: #64748b;
+}
 .type-grid {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
