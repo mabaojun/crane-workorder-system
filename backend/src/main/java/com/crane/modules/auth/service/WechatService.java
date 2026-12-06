@@ -163,16 +163,32 @@ public class WechatService {
                 .queryParam("access_token", token)
                 .encode(StandardCharsets.UTF_8)
                 .toUriString();
-        HttpHeaders headers = new HttpHeaders();
-        headers.setContentType(MediaType.APPLICATION_JSON);
         String resp;
         try {
-            resp = restTemplate.postForObject(url, new HttpEntity<>(Map.of("code", phoneCode), headers), String.class);
+            resp = restTemplate.postForObject(url, buildPhoneRequest(phoneCode), String.class);
         } catch (RestClientException e) {
             log.warn("微信 getuserphonenumber 调用失败: {}", e.getMessage());
             throw new BizException(ErrorCode.SYSTEM_ERROR, "微信服务暂不可用，请稍后重试");
         }
         return parseBody(resp, "getuserphonenumber");
+    }
+
+    /**
+     * 构造手机号换取请求：显式设置 Content-Length。
+     * Spring Framework 6.1+ 的 RestTemplate 默认不再为 POST 发送 Content-Length（改用 chunked），
+     * 微信接口会直接返回 412 Precondition Failed（无响应体），必须显式带上长度。
+     */
+    HttpEntity<String> buildPhoneRequest(String phoneCode) {
+        String jsonBody;
+        try {
+            jsonBody = objectMapper.writeValueAsString(Map.of("code", phoneCode));
+        } catch (JsonProcessingException e) {
+            throw new BizException(ErrorCode.SYSTEM_ERROR, "微信手机号请求构造失败");
+        }
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        headers.setContentLength(jsonBody.getBytes(StandardCharsets.UTF_8).length);
+        return new HttpEntity<>(jsonBody, headers);
     }
 
     /** access_token 失效错误码：40001/40014/42001 */
