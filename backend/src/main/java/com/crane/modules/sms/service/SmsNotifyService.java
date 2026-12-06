@@ -124,8 +124,8 @@ public class SmsNotifyService {
         String time = fmt(demand.getExpectedStartAt());
         String content = "客户下单：" + customerName + " 提交需求 " + safe(demand.getDemandNo())
                 + "，地址 " + safe(demand.getAddress()) + "，期望 " + time;
-        List<String> params = List.of(customerName, safe(demand.getDemandNo()),
-                safe(demand.getAddress()), time);
+        List<String> params = List.of(param(customerName), param(demand.getDemandNo()),
+                param(demand.getAddress()), time);
         String template = template("sms.tpl.demand_created");
         for (SysUser admin : admins) {
             sendOne(demand.getId(), null, "DEMAND", "DEMAND_CREATED", "ADMIN",
@@ -151,8 +151,8 @@ public class SmsNotifyService {
         String content = "工单下发：" + safe(order.getOrderNo()) + " " + safe(order.getName())
                 + "，客户 " + customerName + "，地址 " + safe(order.getAddress())
                 + "，计划 " + time + "，请及时接单";
-        List<String> params = List.of(safe(order.getOrderNo()), safe(order.getName()),
-                customerName, safe(order.getAddress()), time);
+        List<String> params = List.of(param(order.getOrderNo()), param(order.getName()),
+                param(customerName), param(order.getAddress()), time);
         String template = template("sms.tpl.order_dispatched");
         sendOne(order.getId(), order.getId(), "ORDER", "DISPATCHED", "DRIVER",
                 staff.getId(), staff.getPhone(), content, template, params, operatorId,
@@ -180,7 +180,8 @@ public class SmsNotifyService {
         String time = fmt(order.getExpectedStartAt());
         String content = "接单成功：" + safe(order.getOrderNo()) + " 已由司机 " + driverName
                 + "（" + driverPhone + "）接单，车辆 " + plateNo + "，计划 " + time;
-        List<String> params = List.of(safe(order.getOrderNo()), driverName, driverPhone, plateNo, time);
+        List<String> params = List.of(param(order.getOrderNo()), param(driverName),
+                param(driverPhone), param(plateNo), time);
         String template = template("sms.tpl.order_accepted");
         sendOne(order.getId(), order.getId(), "ORDER", "ACCEPTED", "CUSTOMER",
                 order.getCustomerId(), phone, content, template, params, operatorId,
@@ -374,6 +375,12 @@ public class SmsNotifyService {
 
     private static String fmt(LocalDateTime time) {
         return time == null ? "-" : time.format(TIME_FORMAT);
+    }
+
+    /** 腾讯云模板变量长度有限，参数统一截断到 20 字，避免长地址导致发送失败 */
+    private static String param(String value) {
+        String text = safe(value);
+        return text.length() <= 20 ? text : text.substring(0, 19) + "…";
     }
 
     private static String safe(String value) {
