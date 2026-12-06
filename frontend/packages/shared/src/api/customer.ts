@@ -89,6 +89,11 @@ export function deleteCustomer(id: number | string) {
   return request<void>(`/customer/customers/${id}`, { method: 'DELETE' })
 }
 
+/** 客户端：读取本客户联系人（下单页预设选择用） */
+export function listMyContacts() {
+  return request<CustomerContact[]>('/customer/my-contacts')
+}
+
 export function listContacts(customerId: number | string) {
   return request<CustomerContact[]>(`/customer/customers/${customerId}/contacts`)
 }

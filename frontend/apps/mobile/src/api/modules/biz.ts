@@ -108,6 +108,8 @@ export function listExceptionReports(query: { orderId?: number | string; pageNum
 
 export function createDemandOrder(body: {
   source: string
+  /** 预设联系人 id：选中后后端以该联系人姓名/电话为准 */
+  contactId?: number
   contactName?: string
   contactPhone: string
   address: string

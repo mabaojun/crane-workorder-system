@@ -70,6 +70,16 @@ public class CustomerController {
         return ApiResult.ok(customerService.listContacts(id));
     }
 
+    /** 客户端：读取本客户联系人，下单时可选择预设联系人（也可手动填写） */
+    @GetMapping("/my-contacts")
+    public ApiResult<List<CustomerContact>> myContacts() {
+        AuthContext ctx = AuthContext.get();
+        if (ctx == null || ctx.getCustomerId() == null) {
+            throw new BizException(ErrorCode.FORBIDDEN);
+        }
+        return ApiResult.ok(customerService.listContacts(ctx.getCustomerId()));
+    }
+
     @PostMapping("/contacts")
     public ApiResult<CustomerContact> createContact(@Valid @RequestBody CustomerContactUpsertRequest request) {
         requireAdmin();

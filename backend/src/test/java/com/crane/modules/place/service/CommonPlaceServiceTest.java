@@ -4,6 +4,7 @@ import com.crane.common.auth.AuthContext;
 import com.crane.common.exception.BizException;
 import com.crane.modules.place.dto.CommonPlaceUpsertRequest;
 import com.crane.modules.place.entity.CommonPlace;
+import com.crane.modules.customer.mapper.CustomerMapper;
 import com.crane.modules.place.mapper.CommonPlaceMapper;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -33,6 +34,9 @@ class CommonPlaceServiceTest {
 
     @Mock
     private com.crane.modules.workorder.mapper.WorkOrderMapper workOrderMapper;
+
+    @Mock
+    private CustomerMapper customerMapper;
 
     @InjectMocks
     private CommonPlaceService commonPlaceService;
@@ -156,6 +160,7 @@ class CommonPlaceServiceTest {
         first.setLatitude(new java.math.BigDecimal("36.650000"));
         com.crane.modules.workorder.entity.WorkOrder dup = new com.crane.modules.workorder.entity.WorkOrder();
         dup.setAddress("济南西站");
+        when(commonPlaceMapper.selectList(any())).thenReturn(java.util.List.of());
         when(workOrderMapper.selectList(any())).thenReturn(java.util.List.of(first, dup));
 
         java.util.List<CommonPlace> result = commonPlaceService.listMyPlaces(5L);
@@ -163,5 +168,42 @@ class CommonPlaceServiceTest {
         assertThat(result).hasSize(1);
         assertThat(result.get(0).getPlaceName()).isEqualTo("济南西站");
         assertThat(result.get(0).getLongitude()).isEqualByComparingTo("116.900000");
+    }
+
+    @Test
+    void listMyPlacesPutMaintainedCustomerPlacesFirst() {
+        CommonPlace maintained = new CommonPlace();
+        maintained.setId(11L);
+        maintained.setCustomerId(5L);
+        maintained.setPlaceName("济南奥体中心");
+        maintained.setLongitude(new java.math.BigDecimal("117.120000"));
+        maintained.setLatitude(new java.math.BigDecimal("36.650000"));
+        when(commonPlaceMapper.selectList(any())).thenReturn(java.util.List.of(maintained));
+
+        com.crane.modules.workorder.entity.WorkOrder history = new com.crane.modules.workorder.entity.WorkOrder();
+        history.setAddress("济南西站");
+        history.setLongitude(new java.math.BigDecimal("116.900000"));
+        history.setLatitude(new java.math.BigDecimal("36.650000"));
+        when(workOrderMapper.selectList(any())).thenReturn(java.util.List.of(history));
+
+        java.util.List<CommonPlace> result = commonPlaceService.listMyPlaces(5L);
+
+        assertThat(result).hasSize(2);
+        assertThat(result.get(0).getPlaceName()).isEqualTo("济南奥体中心");
+        assertThat(result.get(0).getCustomerId()).isEqualTo(5L);
+        assertThat(result.get(1).getPlaceName()).isEqualTo("济南西站");
+    }
+
+    @Test
+    void createCustomerPlaceRejectsMissingCustomer() {
+        when(customerMapper.selectById(99L)).thenReturn(null);
+
+        CommonPlaceUpsertRequest req = new CommonPlaceUpsertRequest();
+        req.setPlaceName("客户专属点位");
+        req.setCustomerId(99L);
+
+        assertThatThrownBy(() -> commonPlaceService.create(req, 1L))
+                .isInstanceOfSatisfying(BizException.class, e -> assertThat(e.getMessage()).contains("客户"));
+        verify(commonPlaceMapper, never()).insert(any(CommonPlace.class));
     }
 }

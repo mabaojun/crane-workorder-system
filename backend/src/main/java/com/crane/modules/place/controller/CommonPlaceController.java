@@ -32,9 +32,22 @@ public class CommonPlaceController {
 
     private final CommonPlaceService commonPlaceService;
 
+    /**
+     * 地点列表：管理员可传 customerId 只看某客户，不传看全部（含通用 + 客户专属）；
+     * 客户角色强制只看自己名下地点；其他角色返回空，避免越权读取客户点位。
+     */
     @GetMapping("/common-places")
-    public ApiResult<List<CommonPlace>> list(@RequestParam(required = false) String keyword) {
-        return ApiResult.ok(commonPlaceService.list(keyword));
+    public ApiResult<List<CommonPlace>> list(@RequestParam(required = false) String keyword,
+                                             @RequestParam(required = false) Long customerId) {
+        AuthContext ctx = AuthContext.get();
+        Long scope = customerId;
+        if (ctx == null || !ctx.isAdmin()) {
+            if (ctx == null || ctx.getCustomerId() == null) {
+                return ApiResult.ok(List.of());
+            }
+            scope = ctx.getCustomerId();
+        }
+        return ApiResult.ok(commonPlaceService.list(keyword, scope));
     }
 
     /**

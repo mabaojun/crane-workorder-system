@@ -2,6 +2,8 @@ package com.crane.modules.demand;
 
 import com.crane.common.auth.AuthContext;
 import com.crane.common.exception.BizException;
+import com.crane.modules.customer.entity.CustomerContact;
+import com.crane.modules.customer.mapper.CustomerContactMapper;
 import com.crane.modules.customer.mapper.CustomerMapper;
 import com.crane.modules.demand.dto.DemandConvertRequest;
 import com.crane.modules.demand.dto.DemandCreateRequest;
@@ -43,6 +45,7 @@ class DemandServiceTest {
     private SystemConfigService systemConfigService;
     private SysUserMapper sysUserMapper;
     private CustomerMapper customerMapper;
+    private CustomerContactMapper customerContactMapper;
     private WorkOrderService workOrderService;
     private DemandService demandService;
 
@@ -52,9 +55,10 @@ class DemandServiceTest {
         systemConfigService = mock(SystemConfigService.class);
         sysUserMapper = mock(SysUserMapper.class);
         customerMapper = mock(CustomerMapper.class);
+        customerContactMapper = mock(CustomerContactMapper.class);
         workOrderService = mock(WorkOrderService.class);
         demandService = new DemandService(demandOrderMapper, systemConfigService,
-                sysUserMapper, customerMapper, workOrderService);
+                sysUserMapper, customerMapper, customerContactMapper, workOrderService);
     }
 
     @AfterEach
@@ -240,5 +244,54 @@ class DemandServiceTest {
         verify(workOrderService).create(captor.capture(), eq(9L));
         assertEquals(new BigDecimal("116.4802491"), captor.getValue().getLongitude());
         assertEquals(new BigDecimal("36.2017746"), captor.getValue().getLatitude());
+    }
+
+    @Test
+    void 客户选择预设联系人时快照姓名与电话() {
+        loginAs("CUSTOMER", 5L);
+        when(demandOrderMapper.selectOne(any())).thenReturn(null);
+        when(systemConfigService.getInt(eq("demand.retention_days"), eq(10))).thenReturn(10);
+        when(demandOrderMapper.insert(any(DemandOrder.class))).thenAnswer(inv -> {
+            inv.getArgument(0, DemandOrder.class).setId(3L);
+            return 1;
+        });
+        CustomerContact contact = new CustomerContact();
+        contact.setId(7L);
+        contact.setCustomerId(5L);
+        contact.setName("王五");
+        contact.setPhone("13900000007");
+        when(customerContactMapper.selectById(7L)).thenReturn(contact);
+
+        DemandCreateRequest req = new DemandCreateRequest();
+        req.setContactId(7L);
+        req.setContactName("表单里的名字");
+        req.setContactPhone("13900000009");
+        req.setAddress("济南市历下区某工地");
+
+        DemandOrder created = demandService.create(req, 9L);
+
+        assertEquals(7L, created.getContactId());
+        assertEquals("王五", created.getContactName());
+        assertEquals("13900000007", created.getContactPhone());
+    }
+
+    @Test
+    void 客户选择其他客户联系人应拒绝() {
+        loginAs("CUSTOMER", 5L);
+        CustomerContact other = new CustomerContact();
+        other.setId(8L);
+        other.setCustomerId(6L);
+        other.setName("赵六");
+        other.setPhone("13900000008");
+        when(customerContactMapper.selectById(8L)).thenReturn(other);
+
+        DemandCreateRequest req = new DemandCreateRequest();
+        req.setContactId(8L);
+        req.setContactPhone("13900000009");
+        req.setAddress("济南市历下区某工地");
+
+        BizException e = assertThrows(BizException.class, () -> demandService.create(req, 9L));
+        assertEquals(20002, e.getCode());
+        verifyNoInteractions(demandOrderMapper);
     }
 }

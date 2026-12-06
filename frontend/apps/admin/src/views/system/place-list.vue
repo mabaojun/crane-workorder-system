@@ -3,6 +3,17 @@
     <el-card shadow="never" class="page-card">
       <div class="toolbar">
         <el-form inline class="toolbar-form" @submit.prevent="onSearch">
+          <el-form-item label="所属客户">
+            <el-select v-model="customerFilter" clearable placeholder="全部" style="width: 200px" @change="onSearch">
+              <el-option label="全公司通用" :value="0" />
+              <el-option
+                v-for="c in customers"
+                :key="c.id"
+                :label="c.name"
+                :value="c.id"
+              />
+            </el-select>
+          </el-form-item>
           <el-form-item label="地点名称">
             <el-input
               v-model="keyword"
@@ -18,6 +29,14 @@
           </el-form-item>
         </el-form>
         <div class="add-area">
+          <el-select v-model="newCustomerId" clearable placeholder="所属客户（不选=通用）" style="width: 190px">
+            <el-option
+              v-for="c in customers"
+              :key="c.id"
+              :label="c.name"
+              :value="c.id"
+            />
+          </el-select>
           <el-input
             v-model="newName"
             maxlength="128"
@@ -49,11 +68,17 @@
         type="info"
         :closable="false"
         show-icon
-        title="常用施工地点会同步展示在工单创建、需求单转工单的施工地址下拉中，供快速选择"
+        title="客户专属地点仅在该客户小程序下单时展示；通用地点用于管理端建单/转单。名称在同一客户范围内唯一"
         style="margin-bottom: 12px"
       />
 
       <el-table v-loading="loading" :data="list" border stripe>
+        <el-table-column label="所属客户" min-width="150" show-overflow-tooltip>
+          <template #default="{ row }">
+            <span v-if="row.customerId" class="customer-tag">{{ row.customerName || `客户#${row.customerId}` }}</span>
+            <span v-else class="no-coord">全公司通用</span>
+          </template>
+        </el-table-column>
         <el-table-column label="地点名称" prop="placeName" min-width="220" show-overflow-tooltip />
         <el-table-column label="经纬度" min-width="180">
           <template #default="{ row }">
@@ -99,6 +124,10 @@ import {
 import { fmtTime } from '../../utils/format'
 
 const keyword = ref('')
+/** 客户筛选：null=全部，0=全公司通用，>0=指定客户 */
+const customerFilter = ref<number | null>(null)
+const customers = ref<Customer[]>([])
+const newCustomerId = ref<number | null>(null)
 const list = ref<CommonPlace[]>([])
 const total = ref(0)
 const loading = ref(false)
@@ -108,13 +137,26 @@ const newLng = ref<number | undefined>(undefined)
 const newLat = ref<number | undefined>(undefined)
 const query = ref({ pageNum: 1, pageSize: 20 })
 
-onMounted(load)
+onMounted(async () => {
+  load()
+  try {
+    const page = await pageCustomers({ pageNum: 1, pageSize: 200 })
+    customers.value = page.list ?? []
+  } catch {
+    customers.value = []
+  }
+})
 
 async function load() {
   loading.value = true
   try {
-    // 全量拉取后前端分页：地点数量有限（常用列表），且保留关键字过滤语义
-    const all = await listCommonPlaces(keyword.value.trim() || undefined)
+    // 指定客户时服务端过滤；「通用」在客户端过滤；全量拉取后前端分页
+    const filterId =
+      typeof customerFilter.value === 'number' && customerFilter.value > 0 ? customerFilter.value : undefined
+    let all = await listCommonPlaces(keyword.value.trim() || undefined, filterId)
+    if (customerFilter.value === 0) {
+      all = all.filter((p) => p.customerId == null)
+    }
     total.value = all.length
     const start = (query.value.pageNum - 1) * query.value.pageSize
     list.value = all.slice(start, start + query.value.pageSize)
@@ -142,6 +184,7 @@ async function onCreate() {
   creating.value = true
   try {
     await createCommonPlace({
+      customerId: typeof newCustomerId.value === 'number' ? newCustomerId.value : undefined,
       placeName,
       longitude: newLng.value ?? undefined,
       latitude: newLat.value ?? undefined
@@ -150,6 +193,7 @@ async function onCreate() {
     newName.value = ''
     newLng.value = undefined
     newLat.value = undefined
+    newCustomerId.value = null
     query.value.pageNum = 1
     load()
   } catch (e) {
@@ -195,4 +239,5 @@ async function onDelete(row: CommonPlace) {
   flex-wrap: wrap;
 }
 .no-coord { color: var(--sub, #909399); }
+.customer-tag { color: var(--brand, #1a6bff); font-weight: 600; }
 </style>

@@ -6,6 +6,8 @@ import com.crane.common.exception.BizException;
 import com.crane.common.exception.ErrorCode;
 import com.crane.common.result.PageResult;
 import com.crane.modules.customer.entity.Customer;
+import com.crane.modules.customer.entity.CustomerContact;
+import com.crane.modules.customer.mapper.CustomerContactMapper;
 import com.crane.modules.customer.mapper.CustomerMapper;
 import com.crane.modules.demand.dto.DemandConvertRequest;
 import com.crane.modules.demand.dto.DemandCreateRequest;
@@ -62,6 +64,7 @@ public class DemandService {
     private final SystemConfigService systemConfigService;
     private final SysUserMapper sysUserMapper;
     private final CustomerMapper customerMapper;
+    private final CustomerContactMapper customerContactMapper;
     private final WorkOrderService workOrderService;
 
     /**
@@ -105,13 +108,26 @@ public class DemandService {
             }
         }
 
+        // 联系人：可点选该客户下的预设联系人（快照姓名/电话，工单沿用）；未选则用表单填写值
+        Long contactId = req.getContactId();
+        String contactName = resolveContactName(req.getContactName(), ctx);
+        String contactPhone = req.getContactPhone();
+        if (contactId != null) {
+            CustomerContact contact = customerContactMapper.selectById(contactId);
+            if (contact == null || customerId == null || !customerId.equals(contact.getCustomerId())) {
+                throw new BizException(ErrorCode.PARAM_INVALID, "联系人不属于所选客户");
+            }
+            contactName = contact.getName();
+            contactPhone = contact.getPhone();
+        }
+
         DemandOrder demand = new DemandOrder();
         demand.setDemandNo(generateDemandNo());
         demand.setSource(source);
         demand.setCustomerId(customerId);
-        demand.setContactId(req.getContactId());
-        demand.setContactName(resolveContactName(req.getContactName(), ctx));
-        demand.setContactPhone(req.getContactPhone());
+        demand.setContactId(contactId);
+        demand.setContactName(contactName);
+        demand.setContactPhone(contactPhone);
         demand.setAddress(req.getAddress());
         demand.setLongitude(req.getLongitude());
         demand.setLatitude(req.getLatitude());

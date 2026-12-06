@@ -1,6 +1,7 @@
 package com.crane.modules.place.entity;
 
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableLogic;
 import com.baomidou.mybatisplus.annotation.TableName;
@@ -17,6 +18,13 @@ public class CommonPlace {
 
     @TableId(type = IdType.AUTO)
     private Long id;
+
+    /** 所属客户 id；null 表示全公司通用地点（管理员内部下单使用） */
+    private Long customerId;
+
+    /** 所属客户名称（列表展示用，非表字段） */
+    @TableField(exist = false)
+    private String customerName;
 
     /** 地点名称（展示与模糊搜索用） */
     private String placeName;

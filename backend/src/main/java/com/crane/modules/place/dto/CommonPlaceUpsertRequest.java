@@ -10,6 +10,9 @@ import lombok.Data;
 @Data
 public class CommonPlaceUpsertRequest {
 
+    /** 所属客户 id：留空表示全公司通用地点；填写后仅该客户下单时可点选 */
+    private Long customerId;
+
     @NotBlank(message = "地点名称不能为空")
     @Size(max = 128, message = "地点名称不能超过128个字符")
     private String placeName;

@@ -949,6 +949,7 @@ CREATE TABLE IF NOT EXISTS ai_alarm_record (
 -- ------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS biz_common_place (
     id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键',
+    customer_id BIGINT UNSIGNED NULL COMMENT '所属客户 id；NULL 表示全公司通用地点',
     place_name  VARCHAR(128) NOT NULL COMMENT '地点名称（展示与搜索用）',
     longitude   DECIMAL(10,6) NULL COMMENT '经度（GCJ-02，下单随地点回填）',
     latitude    DECIMAL(10,6) NULL COMMENT '纬度（GCJ-02，下单随地点回填）',
@@ -959,8 +960,9 @@ CREATE TABLE IF NOT EXISTS biz_common_place (
     updated_by  BIGINT UNSIGNED NULL COMMENT '更新人',
     deleted     TINYINT(1) NOT NULL DEFAULT 0 COMMENT '逻辑删除',
     PRIMARY KEY (id),
-    UNIQUE KEY uk_bcp_place_name (place_name)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='常用施工地点表';
+    KEY idx_bcp_customer (customer_id),
+    KEY idx_bcp_place_name (place_name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='常用施工地点表（通用 + 客户专属）';
 
 -- =============================================================
 -- 初始化数据（02 §6.3 + 01 §6.3 锁定字典）

@@ -6,6 +6,7 @@ import { onLoad, onShow } from '@dcloudio/uni-app'
 import { createDemandOrder, listDemands } from '../../api/modules/biz'
 import { listMyPlaces } from '@crane/shared/api/place'
 import type { MyPlace } from '@crane/shared/api/place'
+import { listMyContacts, type CustomerContact } from '@crane/shared/api/customer'
 import type { DemandOrder } from '../../api/types'
 import MapPicker from '../../components/MapPicker.vue'
 import type { MapPickResult } from '../../components/MapPicker.vue'
@@ -19,6 +20,10 @@ const auth = useAuthStore()
 
 const contactName = ref('')
 const contactPhone = ref('')
+/** 联系人预设：管理员在后台为该客户维护的联系人，下单可直接点选；也可切换为自定义 */
+const contacts = ref<CustomerContact[]>([])
+const selectedContactId = ref<number | null>(null)
+let contactsLoaded = false
 const address = ref('')
 const coords = ref<{ longitude: number; latitude: number } | null>(null)
 const locating = ref(false)
@@ -104,13 +109,49 @@ onShow(() => {
     contactName.value = contactName.value || auth.me.name || ''
     contactPhone.value = contactPhone.value || auth.me.phone || ''
   }
-  // 常用地点（本客户历史工单地点）静默加载（失败不影响表单）
+  // 常用地点（管理员维护的客户专属地点 + 本客户历史工单地点）静默加载
   if (!places.value.length) {
     listMyPlaces()
       .then((list) => (places.value = list))
       .catch(() => {})
   }
+  // 联系人预设：首次加载时默认选中「当前登录人 / 默认联系人 / 第一个」
+  if (!contactsLoaded) {
+    listMyContacts()
+      .then((list) => {
+        contacts.value = list ?? []
+        contactsLoaded = true
+        // 驳回后重提沿用原草稿联系人，不自动覆盖
+        if (!parentDemandId.value) {
+          const preferred =
+            contacts.value.find((c) => c.phone === auth.me?.phone) ||
+            contacts.value.find((c) => c.isDefault === 1) ||
+            contacts.value[0]
+          if (preferred) selectContact(preferred)
+        }
+      })
+      .catch(() => {
+        contactsLoaded = true
+      })
+  }
 })
+
+/** 选中预设联系人：姓名/电话随快照带入，后端以联系人档案为准 */
+function selectContact(contact: CustomerContact) {
+  selectedContactId.value = contact.id
+  contactName.value = contact.name
+  contactPhone.value = contact.phone
+}
+
+/** 手动修改姓名/电话即视为自定义联系人，不再绑定预设档案 */
+function clearContactPreset() {
+  selectedContactId.value = null
+}
+
+/** 手动修改地址后，原点位不再匹配，清空坐标避免导航到旧点位 */
+function onAddressInput() {
+  coords.value = null
+}
 
 async function locate() {
   locating.value = true
@@ -169,6 +210,7 @@ async function submit() {
     const expectedStartAt = expectDate.value && expectTime.value ? `${expectDate.value}T${expectTime.value}:00` : undefined
     await createDemandOrder({
       source: 'CUSTOMER_MP',
+      contactId: selectedContactId.value ?? undefined,
       contactName: contactName.value.trim(),
       contactPhone: contactPhone.value.trim(),
       address: submitAddress,
@@ -201,67 +243,98 @@ async function submit() {
 
 <template>
   <view class="page">
-    <view class="form">
-      <view class="field">
-        <text class="label">联系人</text>
-        <input v-model="contactName" class="input" placeholder="请输入联系人姓名" placeholder-class="ph" />
+    <view class="hero">
+      <text class="hero-kicker">NEW DEMAND · 需求提报</text>
+      <text class="hero-title">需要用车？告诉我们</text>
+      <text class="hero-sub">选好联系人与施工地点，管理员确认后安排车辆</text>
+      <view class="hero-steps">
+        <view class="hero-step"><text class="dot">1</text><text>联系人</text></view>
+        <view class="hero-step"><text class="dot">2</text><text>施工地点</text></view>
+        <view class="hero-step"><text class="dot">3</text><text>用车需求</text></view>
       </view>
-      <view class="field">
-        <text class="label">联系电话</text>
-        <input v-model="contactPhone" class="input" type="number" maxlength="11" placeholder="请输入联系电话" placeholder-class="ph" />
+    </view>
+
+    <!-- 联系人：预设 + 自定义 -->
+    <view class="card">
+      <view class="card-head">
+        <text class="card-title">联系人</text>
+        <text class="card-sub">点选常用联系人，或手动填写</text>
       </view>
-      <view class="field col">
-        <text class="label">施工地址</text>
-        <input
-          v-model="address"
-          class="input"
-          placeholder="输入关键字选择常用地点，或直接填写地址"
-          placeholder-class="ph"
-        />
-        <!-- 常用地点下拉：本客户历史工单地点，输入即时过滤，一次最多 5 条，点击回填地址与坐标 -->
-        <view v-if="filteredPlaces.length" class="place-list">
-          <view v-for="p in filteredPlaces" :key="p.placeName" class="place-item" @tap="pickPlace(p)">
-            {{ p.placeName }}
+      <scroll-view v-if="contacts.length" scroll-x class="contact-scroll" :show-scrollbar="false">
+        <view class="contact-chips">
+          <view
+            v-for="c in contacts"
+            :key="c.id"
+            class="contact-chip"
+            :class="{ active: selectedContactId === c.id }"
+            @tap="selectContact(c)"
+          >
+            <view class="contact-line">
+              <text class="contact-name">{{ c.name }}</text>
+              <text v-if="c.isDefault === 1" class="default-tag">默认</text>
+            </view>
+            <text class="contact-phone">{{ c.phone }}</text>
+          </view>
+          <view class="contact-chip custom" :class="{ active: selectedContactId === null }" @tap="clearContactPreset">
+            <view class="contact-line"><text class="contact-name">自定义</text></view>
+            <text class="contact-phone">手动填写</text>
           </view>
         </view>
-        <view class="locate-row">
-          <view class="locate" @tap="locate">{{ locating ? '定位中...' : '自动定位' }}</view>
-          <view class="locate" @tap="showPicker = true">地图选点</view>
-          <text v-if="coords" class="located">已定位（{{ coords.longitude.toFixed(4) }}, {{ coords.latitude.toFixed(4) }}）</text>
-        </view>
+      </scroll-view>
+      <view class="field-row">
+        <text class="field-label">姓名</text>
+        <input v-model="contactName" class="input" placeholder="联系人姓名" placeholder-class="ph" @input="clearContactPreset" />
       </view>
-      <view class="field col">
-        <text class="label">需求描述</text>
-        <view class="desc-chips">
-          <view
-            v-for="t in DESC_PRESETS"
-            :key="t"
-            class="desc-chip"
-            :class="{ active: description.includes(t) }"
-            @tap="toggleDescPreset(t)"
-          >{{ t }}</view>
-        </view>
-        <textarea v-model="description" class="textarea" placeholder="用车任务内容、现场条件等" :maxlength="500" />
+      <view class="field-row">
+        <text class="field-label">电话</text>
+        <input v-model="contactPhone" class="input" type="number" maxlength="11" placeholder="11 位手机号" placeholder-class="ph" @input="clearContactPreset" />
       </view>
-      <view class="field">
-        <text class="label">用车种类</text>
-        <view class="type-chips">
-          <view
-            v-for="opt in VEHICLE_TYPE_OPTIONS"
-            :key="opt.value"
-            class="type-chip"
-            :class="{ active: vehicleType === opt.value }"
-            @tap="vehicleType = opt.value"
-          >{{ opt.label }}</view>
-        </view>
+    </view>
+
+    <!-- 施工地点 -->
+    <view class="card">
+      <view class="card-head">
+        <text class="card-title">施工地点</text>
+        <text class="card-sub">常用地点一键带入，也可输入或地图选点</text>
       </view>
-      <view class="field">
-        <text class="label">货物重量(吨)</text>
-        <input v-model="cargoWeight" class="input" type="digit" placeholder="选填，如 8" placeholder-class="ph" />
+      <view v-if="places.length" class="place-chips">
+        <view
+          v-for="p in places.slice(0, 8)"
+          :key="p.placeName"
+          class="place-chip"
+          :class="{ active: address === p.placeName }"
+          @tap="pickPlace(p)"
+        >{{ p.placeName }}</view>
       </view>
-      <view v-if="isCraneVehicle" class="field">
-        <text class="label">设备吨位(吨)</text>
-        <input v-model="craneTonnage" class="input" type="digit" placeholder="点选下方常用吨位，或直接输入" placeholder-class="ph" />
+      <view class="address-box">
+        <input v-model="address" class="address-input" placeholder="填写施工地址" placeholder-class="ph" @input="onAddressInput" />
+      </view>
+      <view class="address-actions">
+        <view class="addr-btn" @tap="locate">{{ locating ? '定位中…' : '自动定位' }}</view>
+        <view class="addr-btn primary" @tap="showPicker = true">地图选点</view>
+      </view>
+      <view v-if="coords" class="coord-ok">已定位 · {{ coords.longitude.toFixed(4) }}, {{ coords.latitude.toFixed(4) }}</view>
+      <view v-else class="coord-warn">未选点位：转单时管理员可补点，司机端暂时无法导航</view>
+    </view>
+
+    <!-- 用车需求 -->
+    <view class="card">
+      <view class="card-head"><text class="card-title">用车需求</text></view>
+      <view class="type-grid">
+        <view
+          v-for="opt in VEHICLE_TYPE_OPTIONS"
+          :key="opt.value"
+          class="type-chip"
+          :class="{ active: vehicleType === opt.value }"
+          @tap="vehicleType = opt.value"
+        >{{ opt.label }}</view>
+      </view>
+      <view class="field-row">
+        <text class="field-label">货物重量</text>
+        <input v-model="cargoWeight" class="input" type="digit" placeholder="吨，选填" placeholder-class="ph" />
+      </view>
+      <view v-if="isCraneVehicle" class="sub-block">
+        <text class="field-label block">设备吨位</text>
         <view class="tonnage-chips">
           <view
             v-for="t in TONNAGE_PRESETS"
@@ -269,12 +342,12 @@ async function submit() {
             class="tonnage-chip"
             :class="{ active: craneTonnage === String(t) }"
             @tap="craneTonnage = craneTonnage === String(t) ? '' : String(t)"
-          >{{ t }}</view>
+          >{{ t }}吨</view>
         </view>
+        <input v-model="craneTonnage" class="input line" type="digit" placeholder="也可直接输入吨位" placeholder-class="ph" />
       </view>
-      <view class="field">
-        <text class="label">预计使用时长(天)</text>
-        <input v-model="estimatedDays" class="input" type="digit" placeholder="选填，点选下方常用时长，或直接输入" placeholder-class="ph" />
+      <view class="sub-block">
+        <text class="field-label block">预计用时</text>
         <view class="tonnage-chips">
           <view
             v-for="d in DAYS_PRESETS"
@@ -284,11 +357,17 @@ async function submit() {
             @tap="estimatedDays = estimatedDays === String(d) ? '' : String(d)"
           >{{ d }}天</view>
         </view>
-        <text class="hint-line">仅作备注提示，帮助司机与调度安排，不作为结算依据</text>
+        <input v-model="estimatedDays" class="input line" type="digit" placeholder="也可直接输入天数" placeholder-class="ph" />
+        <text class="hint-line">仅作备注提示，帮助司机与调度安排</text>
       </view>
-      <view class="field half-wrap">
+    </view>
+
+    <!-- 时间安排 -->
+    <view class="card">
+      <view class="card-head"><text class="card-title">时间安排</text></view>
+      <view class="half-wrap">
         <view class="half">
-          <text class="label">期望开始日期</text>
+          <text class="field-label">期望日期</text>
           <picker mode="date" :value="expectDate" @change="(e: any) => (expectDate = e.detail.value)">
             <view class="picker-value">{{ expectDate || '选择日期' }}</view>
           </picker>
@@ -301,10 +380,9 @@ async function submit() {
               @tap="setQuickDate(q.offset)"
             >{{ q.label }}</view>
           </view>
-          <text class="field-hint">点击日期框可自选任意日期</text>
         </view>
         <view class="half">
-          <text class="label">期望开始时间</text>
+          <text class="field-label">期望时间</text>
           <picker mode="time" :value="expectTime" @change="(e: any) => (expectTime = e.detail.value)">
             <view class="picker-value">{{ expectTime || '选择时间' }}</view>
           </picker>
@@ -317,273 +395,326 @@ async function submit() {
               @tap="expectTime = t"
             >{{ t }}</view>
           </view>
-          <text class="field-hint">点击时间框可自选任意时间</text>
         </view>
       </view>
-      <view v-if="isCompanyCustomer" class="field col">
-        <text class="label">结算主体</text>
+    </view>
+
+    <!-- 补充信息 -->
+    <view class="card">
+      <view class="card-head"><text class="card-title">补充信息</text></view>
+      <view class="desc-chips">
+        <view
+          v-for="t in DESC_PRESETS"
+          :key="t"
+          class="desc-chip"
+          :class="{ active: description.includes(t) }"
+          @tap="toggleDescPreset(t)"
+        >{{ t }}</view>
+      </view>
+      <textarea v-model="description" class="textarea" placeholder="用车任务内容、现场条件等" :maxlength="500" />
+      <view class="photo-row">
+        <view v-for="(p, i) in photos" :key="i" class="photo"><image :src="p" mode="aspectFill" /></view>
+        <view v-if="photos.length < 3" class="photo add" @tap="takePhoto">拍照</view>
+      </view>
+      <view v-if="isCompanyCustomer" class="settle-block">
+        <text class="field-label block">结算主体</text>
         <view class="desc-chips">
-          <view
-            class="desc-chip"
-            :class="{ active: settlementType === 'ENTERPRISE' }"
-            @tap="settlementType = 'ENTERPRISE'"
-          >企业主体{{ auth.me?.customerName ? `（${auth.me.customerName}）` : '' }}</view>
-          <view
-            class="desc-chip"
-            :class="{ active: settlementType === 'PERSONAL' }"
-            @tap="settlementType = 'PERSONAL'"
-          >个人用车（个人结算）</view>
+          <view class="desc-chip" :class="{ active: settlementType === 'ENTERPRISE' }" @tap="settlementType = 'ENTERPRISE'">
+            企业主体{{ auth.me?.customerName ? `（${auth.me.customerName}）` : '' }}
+          </view>
+          <view class="desc-chip" :class="{ active: settlementType === 'PERSONAL' }" @tap="settlementType = 'PERSONAL'">个人用车</view>
         </view>
         <text class="hint-line">默认归属所属企业结算；切换为个人用车后以您个人名义结算</text>
       </view>
-      <view class="field col">
-        <text class="label">现场照片</text>
-        <view class="photo-row">
-          <view v-for="(p, i) in photos" :key="i" class="photo"><image :src="p" mode="aspectFill" /></view>
-          <view v-if="photos.length < 3" class="photo add" @tap="takePhoto">拍照</view>
-        </view>
-      </view>
-
-      <button class="submit" @tap="submit">提交需求</button>
     </view>
 
-    <RoleTabbar role="customer" current="pages/customer/demand-create" />
+    <button class="submit" @tap="submit">提交需求</button>
 
-    <!-- 地图选点弹层：带回显当前坐标 -->
-    <MapPicker
-      v-if="showPicker"
-      :initial-lng="coords?.longitude"
-      :initial-lat="coords?.latitude"
-      @confirm="onPicked"
-      @close="showPicker = false"
-    />
+    <RoleTabbar role="customer" current="pages/customer/demand-create" />
+    <MapPicker v-if="showPicker" :initial-lng="coords?.longitude" :initial-lat="coords?.latitude" @confirm="onPicked" @close="showPicker = false" />
   </view>
 </template>
 
 <style scoped>
 .page {
   min-height: 100vh;
-  background: var(--bg);
-  padding: 16px 16px calc(100px + env(safe-area-inset-bottom));
+  background: #f2f6fc;
+  padding: 12px 14px calc(100px + env(safe-area-inset-bottom));
   box-sizing: border-box;
-}
-.form {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
 }
-.field {
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow);
-  padding: 12px 16px;
+
+/* 顶部品牌区 */
+.hero {
+  position: relative;
+  overflow: hidden;
+  border-radius: 18px;
+  padding: 18px;
+  background: linear-gradient(135deg, #0b1f3a 0%, #123a6b 58%, #0e7490 100%);
+  color: #fff;
+  box-shadow: 0 10px 24px rgba(11, 31, 58, 0.22);
+}
+.hero::after {
+  content: '';
+  position: absolute;
+  right: -46px;
+  top: -64px;
+  width: 180px;
+  height: 180px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(34, 211, 238, 0.36), transparent 68%);
+  pointer-events: none;
+}
+.hero-kicker {
+  font-size: 11px;
+  letter-spacing: 2px;
+  color: rgba(255, 255, 255, 0.62);
+}
+.hero-title {
+  display: block;
+  margin: 6px 0 4px;
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+.hero-sub {
+  display: block;
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.7);
+}
+.hero-steps {
+  display: flex;
+  gap: 8px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+}
+.hero-step {
+  flex: 1;
   display: flex;
   align-items: center;
-  gap: 12px;
-  font-size: 16px;
+  gap: 5px;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.8);
 }
-.field.col {
+.hero-step .dot {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(34, 211, 238, 0.2);
+  border: 1px solid rgba(103, 232, 249, 0.45);
+  color: #a5f3fc;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+/* 分区卡片 */
+.card {
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  padding: 14px;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.045);
+  display: flex;
   flex-direction: column;
-  align-items: stretch;
+  gap: 10px;
+}
+.card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
   gap: 8px;
 }
-.label {
-  flex: none;
-  color: var(--sub);
-  font-size: 14px;
-  width: 112px;
-}
-.field.col .label {
-  width: auto;
-}
-.half-wrap {
-  display: flex;
-  gap: 12px;
-}
-.half {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow);
-  padding: 12px 16px;
-}
-.half .label {
-  width: auto;
-}
-.input {
-  flex: 1;
+.card-title {
   font-size: 16px;
-  min-height: 32px;
+  font-weight: 700;
+  color: #0f172a;
 }
-.ph {
-  color: var(--sub);
+.card-title::before {
+  content: '';
+  display: inline-block;
+  width: 3px;
+  height: 14px;
+  margin-right: 7px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, #1a6bff, #0e7490);
+  vertical-align: -2px;
 }
-.textarea {
+.card-sub {
+  font-size: 11px;
+  color: #94a3b8;
+}
+
+/* 联系人 */
+.contact-scroll {
   width: 100%;
-  box-sizing: border-box;
-  min-height: 96px;
-  padding: 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  background: #f8fafc;
-  font-size: 15px;
+  white-space: nowrap;
 }
-.locate-row {
+.contact-chips {
+  display: inline-flex;
+  gap: 8px;
+  padding-bottom: 2px;
+}
+.contact-chip {
+  flex: none;
+  min-width: 118px;
+  max-width: 168px;
+  padding: 9px 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: #f8fafc;
+}
+.contact-chip.active {
+  border-color: #1a6bff;
+  background: #eef5ff;
+  box-shadow: 0 2px 8px rgba(26, 107, 255, 0.12);
+}
+.contact-chip.custom {
+  min-width: 90px;
+  border-style: dashed;
+}
+.contact-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.contact-name {
+  font-size: 15px;
+  font-weight: 600;
+  color: #0f172a;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.contact-phone {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  color: #64748b;
+  font-variant-numeric: tabular-nums;
+}
+.default-tag {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: rgba(5, 150, 105, 0.12);
+  color: #059669;
+  font-size: 10px;
+  line-height: 16px;
+}
+
+/* 通用行 */
+.field-row {
   display: flex;
   align-items: center;
   gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: #f8fafc;
+}
+.field-label {
+  flex: none;
+  width: 64px;
+  font-size: 13px;
+  color: #64748b;
+}
+.field-label.block {
+  width: auto;
+  display: block;
+  margin-bottom: 6px;
+}
+.input {
+  flex: 1;
+  min-height: 30px;
+  font-size: 16px;
+  color: #0f172a;
+}
+.input.line {
+  margin-top: 8px;
+  padding: 8px 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #f8fafc;
+}
+.ph {
+  color: #94a3b8;
+}
+
+/* 地点 */
+.place-chips {
+  display: flex;
   flex-wrap: wrap;
+  gap: 8px;
 }
-.place-list {
-  background: var(--bg);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
+.place-chip {
+  max-width: 100%;
+  padding: 8px 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 999px;
+  background: #f8fafc;
+  font-size: 13px;
+  color: #334155;
   overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.place-item {
-  min-height: 48px;
+.place-chip.active {
+  border-color: #1a6bff;
+  background: #eef5ff;
+  color: #1a6bff;
+  font-weight: 600;
+}
+.address-box {
   display: flex;
   align-items: center;
-  padding: 0 12px;
-  font-size: 15px;
-  color: var(--txt);
-  border-bottom: 1px solid var(--line);
+  padding: 10px 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: #f8fafc;
 }
-.place-item:last-child {
-  border-bottom: none;
+.address-input {
+  flex: 1;
+  min-height: 30px;
+  font-size: 16px;
 }
-.place-item:active {
-  background: var(--brand-weak);
-  color: var(--brand);
-}
-.locate {
-  min-height: 36px;
-  display: inline-flex;
-  align-items: center;
-  padding: 0 12px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--brand);
-  background: #fff;
-}
-.located {
-  font-size: 13px;
-  color: var(--success);
-}
-.quick-row {
+.address-actions {
   display: flex;
   gap: 8px;
 }
-.quick {
+.addr-btn {
   flex: 1;
-  min-height: 40px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  font-size: 14px;
-  color: var(--txt);
-  background: var(--bg);
-}
-.quick:active {
-  border-color: var(--brand);
-  color: var(--brand);
-  background: var(--brand-weak);
-}
-.quick.active {
-  border-color: var(--brand);
-  color: var(--brand);
-  background: var(--brand-weak);
-  font-weight: 600;
-}
-.time-chips {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
-  margin-top: 8px;
-}
-.time-chip {
   min-height: 38px;
   display: flex;
   align-items: center;
   justify-content: center;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border: 1px solid #dbe4f0;
+  border-radius: 10px;
+  background: #fff;
+  color: #1a6bff;
   font-size: 13px;
-  color: var(--txt);
-  background: var(--bg);
-  font-variant-numeric: tabular-nums;
-}
-.time-chip.active {
-  border-color: var(--brand);
-  color: var(--brand);
-  background: var(--brand-weak);
   font-weight: 600;
 }
-.field-hint {
+.addr-btn.primary {
+  border-color: transparent;
+  background: linear-gradient(135deg, #1a6bff, #0e7490);
+  color: #fff;
+}
+.coord-ok {
   font-size: 12px;
-  color: var(--sub);
+  color: #059669;
 }
-.tonnage-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 10px;
+.coord-warn {
+  font-size: 12px;
+  color: #d97706;
 }
-.tonnage-chip {
-  min-width: 56px;
-  min-height: 40px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  font-size: 14px;
-  color: var(--txt);
-  background: var(--bg);
-}
-.tonnage-chip.active {
-  border-color: var(--brand);
-  color: var(--brand);
-  background: var(--brand-weak);
-  font-weight: 600;
-}
-.hint-line {
-  font-size: 13px;
-  color: var(--sub);
-  margin-top: 6px;
-}
-.desc-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.desc-chip {
-  min-height: 40px;
-  display: inline-flex;
-  align-items: center;
-  padding: 6px 18px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  font-size: 14px;
-  color: var(--txt);
-  background: var(--bg);
-}
-.desc-chip.active {
-  border-color: var(--brand);
-  color: var(--brand);
-  background: var(--brand-weak);
-  font-weight: 600;
-}
-.type-chips {
+
+/* 用车需求 */
+.type-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
@@ -593,25 +724,152 @@ async function submit() {
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 6px 10px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: #f8fafc;
   font-size: 14px;
-  color: var(--txt);
-  background: var(--bg);
+  color: #334155;
 }
 .type-chip.active {
-  border-color: var(--brand);
-  color: var(--brand);
-  background: var(--brand-weak);
+  border-color: #1a6bff;
+  background: #eef5ff;
+  color: #1a6bff;
   font-weight: 600;
 }
-.picker-value {
-  font-size: 16px;
-  color: var(--txt);
-  min-height: 32px;
+.sub-block {
+  padding-top: 4px;
+}
+.tonnage-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.tonnage-chip {
+  min-width: 62px;
+  min-height: 38px;
+  padding: 0 10px;
   display: flex;
   align-items: center;
+  justify-content: center;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #f8fafc;
+  font-size: 13px;
+  color: #334155;
+}
+.tonnage-chip.active {
+  border-color: #1a6bff;
+  background: #eef5ff;
+  color: #1a6bff;
+  font-weight: 600;
+}
+.hint-line {
+  display: block;
+  margin-top: 6px;
+  font-size: 11px;
+  color: #94a3b8;
+}
+
+/* 时间 */
+.half-wrap {
+  display: flex;
+  gap: 10px;
+}
+.half {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.picker-value {
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  padding: 0 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #f8fafc;
+  font-size: 15px;
+  color: #0f172a;
+}
+.quick-row {
+  display: flex;
+  gap: 6px;
+}
+.quick {
+  flex: 1;
+  min-height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #f8fafc;
+  font-size: 12px;
+  color: #334155;
+}
+.quick.active {
+  border-color: #1a6bff;
+  background: #eef5ff;
+  color: #1a6bff;
+  font-weight: 600;
+}
+.time-chips {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.time-chip {
+  min-height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  background: #f8fafc;
+  font-size: 12px;
+  color: #334155;
+}
+.time-chip.active {
+  border-color: #1a6bff;
+  background: #eef5ff;
+  color: #1a6bff;
+  font-weight: 600;
+}
+
+/* 补充信息 */
+.desc-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.desc-chip {
+  min-height: 36px;
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 14px;
+  border: 1px solid #e2e8f0;
+  border-radius: 999px;
+  background: #f8fafc;
+  font-size: 13px;
+  color: #334155;
+}
+.desc-chip.active {
+  border-color: #1a6bff;
+  background: #eef5ff;
+  color: #1a6bff;
+  font-weight: 600;
+}
+.textarea {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 92px;
+  padding: 10px 12px;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: #f8fafc;
+  font-size: 15px;
 }
 .photo-row {
   display: flex;
@@ -620,9 +878,9 @@ async function submit() {
 .photo {
   width: 72px;
   height: 72px;
-  border-radius: var(--radius);
+  border-radius: 12px;
   overflow: hidden;
-  background: var(--bg);
+  background: #f1f5f9;
 }
 .photo image {
   width: 100%;
@@ -632,20 +890,25 @@ async function submit() {
   display: flex;
   align-items: center;
   justify-content: center;
-  border: 1px dashed var(--line);
-  color: var(--sub);
-  font-size: 14px;
+  border: 1px dashed #cbd5e1;
+  color: #94a3b8;
+  font-size: 13px;
 }
+.settle-block {
+  padding-top: 4px;
+}
+
+/* 提交 */
 .submit {
-  margin-top: 8px;
+  margin-top: 2px;
   height: 52px;
   line-height: 52px;
-  border-radius: var(--radius);
+  border-radius: 14px;
   background: linear-gradient(135deg, #1a6bff, #0b4fd6);
   color: #fff;
-  font-size: 18px;
+  font-size: 17px;
   font-weight: 700;
-  box-shadow: 0 6px 16px rgba(26, 107, 255, 0.22);
+  box-shadow: 0 8px 20px rgba(26, 107, 255, 0.24);
 }
 .submit::after {
   border: none;

@@ -4,6 +4,10 @@ import { request } from './client'
 /** 常用施工地点，字段与后端 CommonPlace 一致 */
 export interface CommonPlace {
   id: number
+  /** 所属客户 id；null 表示全公司通用地点 */
+  customerId: number | null
+  /** 所属客户名称（后台列表展示） */
+  customerName?: string | null
   placeName: string
   /** 经度（GCJ-02），可空 */
   longitude: number | null
@@ -15,6 +19,8 @@ export interface CommonPlace {
 }
 
 export interface CommonPlaceUpsertRequest {
+  /** 所属客户 id：留空表示全公司通用地点 */
+  customerId?: number
   placeName: string
   longitude?: number
   latitude?: number
@@ -22,10 +28,13 @@ export interface CommonPlaceUpsertRequest {
 }
 
 /** 全量地点列表（keyword 可选模糊过滤），按 sort_order 降序 */
-export function listCommonPlaces(keyword?: string) {
+export function listCommonPlaces(keyword?: string, customerId?: number) {
+  const query: Record<string, string | number> = {}
+  if (keyword) query.keyword = keyword
+  if (customerId != null) query.customerId = customerId
   return request<CommonPlace[]>('/place/common-places', {
     method: 'GET',
-    query: keyword ? { keyword } : undefined,
+    query: Object.keys(query).length ? query : undefined,
   })
 }
 
