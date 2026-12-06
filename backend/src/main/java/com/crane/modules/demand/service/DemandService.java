@@ -16,6 +16,7 @@ import com.crane.modules.demand.entity.DemandOrder;
 import com.crane.modules.demand.mapper.DemandOrderMapper;
 import com.crane.modules.system.entity.SysUser;
 import com.crane.modules.system.mapper.SysUserMapper;
+import com.crane.modules.sms.service.SmsNotifyService;
 import com.crane.modules.system.service.SystemConfigService;
 import com.crane.modules.workorder.dto.WorkOrderCreateCommand;
 import com.crane.modules.workorder.entity.WorkOrder;
@@ -66,6 +67,7 @@ public class DemandService {
     private final CustomerMapper customerMapper;
     private final CustomerContactMapper customerContactMapper;
     private final WorkOrderService workOrderService;
+    private final SmsNotifyService smsNotifyService;
 
     /**
      * 提报需求单：demandNo = XQ + yyyyMMdd + 4 位序号；expires_at = now + demand.retention_days；
@@ -150,6 +152,8 @@ public class DemandService {
         demand.setCreatedBy(operatorId);
         demand.setUpdatedBy(operatorId);
         demandOrderMapper.insert(demand);
+        // 客户提报后通知管理员（事务提交后异步发送，失败不影响提报）
+        smsNotifyService.onDemandCreated(demand, operatorId);
         return demand;
     }
 

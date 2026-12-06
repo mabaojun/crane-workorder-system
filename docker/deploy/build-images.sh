@@ -62,6 +62,7 @@ mkdir -p "$STAGE"/{deploy,mysql/init,backend/target,www/admin,www/h5,www/screen,
 cp docker/deploy/docker-compose.yml "$STAGE/deploy/"
 cp docker/deploy/nginx.conf          "$STAGE/deploy/"
 cp docker/deploy/backup-loop.sh      "$STAGE/deploy/"
+cp docker/deploy/sms-config.sql      "$STAGE/deploy/"
 cp docker/deploy/server-init-ubuntu24-tencent.sh "$STAGE/deploy/"
 chmod +x "$STAGE/deploy/server-init-ubuntu24-tencent.sh"
 # .env.example 预填本次版本号，避免部署时 APP_VERSION 为空回退到 latest

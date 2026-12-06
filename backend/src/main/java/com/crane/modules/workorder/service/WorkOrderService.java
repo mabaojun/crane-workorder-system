@@ -14,6 +14,7 @@ import com.crane.modules.demand.entity.DemandOrder;
 import com.crane.modules.demand.mapper.DemandOrderMapper;
 import com.crane.modules.dispatch.dto.CheckItem;
 import com.crane.modules.dispatch.service.DispatchCheckService;
+import com.crane.modules.sms.service.SmsNotifyService;
 import com.crane.modules.exception.service.ExceptionService;
 import com.crane.modules.notify.service.NotifyService;
 import com.crane.modules.place.service.CommonPlaceService;
@@ -114,6 +115,7 @@ public class WorkOrderService {
     private final ExceptionService exceptionService;
     private final CommonPlaceService commonPlaceService;
     private final DispatchCheckService dispatchCheckService;
+    private final SmsNotifyService smsNotifyService;
 
     // ==================== 建单 ====================
 
@@ -252,6 +254,8 @@ public class WorkOrderService {
         createBinding(order.getId(), command.getStaffId(), command.getVehicleId());
         // 施工地点自动沉淀为常用地点（按名称去重回填坐标）：建单/转工单用过的地址均可复用
         commonPlaceService.upsertFromSite(order.getAddress(), order.getLongitude(), order.getLatitude());
+        // 直建工单即下发：提醒司机接单（事务提交后异步）
+        smsNotifyService.onOrderDispatched(order, operatorId);
         log.info("工单创建成功 orderId={} orderNo={} staffId={} vehicleId={}",
                 order.getId(), order.getOrderNo(), order.getStaffId(), order.getVehicleId());
         return order;

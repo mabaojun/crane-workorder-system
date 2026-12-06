@@ -24,6 +24,7 @@ import com.crane.modules.workorder.entity.WorkOrder;
 import com.crane.modules.workorder.entity.WorkOrderStatusLog;
 import com.crane.modules.workorder.mapper.WorkOrderMapper;
 import com.crane.modules.workorder.mapper.WorkOrderStatusLogMapper;
+import com.crane.modules.sms.service.SmsNotifyService;
 import com.crane.modules.workorder.service.WorkOrderStateMachine;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -66,6 +67,7 @@ public class DispatchService {
     private final WorkOrderStateMachine stateMachine;
     private final NotifyService notifyService;
     private final CustomerMapper customerMapper;
+    private final SmsNotifyService smsNotifyService;
 
     // ==================== 派单 ====================
 
@@ -78,6 +80,8 @@ public class DispatchService {
         workOrderMapper.updateById(order);
         log.info("派单成功 orderId={} staffId={} vehicleId={} operatorId={}",
                 orderId, order.getStaffId(), order.getVehicleId(), operatorId);
+        // 派单/改派后提醒司机接单（事务提交后异步）
+        smsNotifyService.onOrderDispatched(order, operatorId);
         return order;
     }
 
@@ -203,6 +207,8 @@ public class DispatchService {
         stateMachine.transition(order, WorkOrderStateMachine.PENDING_ARRIVE, operatorId, "司机接单");
         orderAcceptLogMapper.insert(buildAcceptLog(order, ACTION_ACCEPT, null, null));
         log.info("接单成功 orderId={} staffId={}", orderId, order.getStaffId());
+        // 接单成功通知下单客户（含工单与司机信息，事务提交后异步）
+        smsNotifyService.onOrderAccepted(order, operatorId);
         return order;
     }
 

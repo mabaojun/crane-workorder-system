@@ -9,6 +9,7 @@ import com.crane.modules.dispatch.entity.OrderAcceptLog;
 import com.crane.modules.dispatch.mapper.OrderAcceptLogMapper;
 import com.crane.modules.customer.mapper.CustomerMapper;
 import com.crane.modules.notify.service.NotifyService;
+import com.crane.modules.sms.service.SmsNotifyService;
 import com.crane.modules.staff.entity.Vehicle;
 import com.crane.modules.staff.entity.VehicleBinding;
 import com.crane.modules.staff.mapper.VehicleBindingMapper;
@@ -77,6 +78,9 @@ class DispatchServiceTest {
 
     @Mock
     private CustomerMapper customerMapper;
+
+    @Mock
+    private SmsNotifyService smsNotifyService;
 
     @InjectMocks
     private DispatchService dispatchService;

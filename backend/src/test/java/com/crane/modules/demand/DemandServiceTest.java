@@ -11,6 +11,7 @@ import com.crane.modules.demand.dto.DemandReviewRequest;
 import com.crane.modules.demand.entity.DemandOrder;
 import com.crane.modules.demand.mapper.DemandOrderMapper;
 import com.crane.modules.demand.service.DemandService;
+import com.crane.modules.sms.service.SmsNotifyService;
 import com.crane.modules.system.mapper.SysUserMapper;
 import com.crane.modules.system.service.SystemConfigService;
 import com.crane.modules.workorder.dto.WorkOrderCreateCommand;
@@ -47,6 +48,7 @@ class DemandServiceTest {
     private CustomerMapper customerMapper;
     private CustomerContactMapper customerContactMapper;
     private WorkOrderService workOrderService;
+    private SmsNotifyService smsNotifyService;
     private DemandService demandService;
 
     @BeforeEach
@@ -57,8 +59,9 @@ class DemandServiceTest {
         customerMapper = mock(CustomerMapper.class);
         customerContactMapper = mock(CustomerContactMapper.class);
         workOrderService = mock(WorkOrderService.class);
+        smsNotifyService = mock(SmsNotifyService.class);
         demandService = new DemandService(demandOrderMapper, systemConfigService,
-                sysUserMapper, customerMapper, customerContactMapper, workOrderService);
+                sysUserMapper, customerMapper, customerContactMapper, workOrderService, smsNotifyService);
     }
 
     @AfterEach

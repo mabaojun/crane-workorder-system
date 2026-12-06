@@ -2,7 +2,7 @@
   <div>
     <el-alert type="info" :closable="false" show-icon class="notice">
       <template #title>
-        「系统名称」为本项目核心配置：修改 system.name 并保存后，全端（后台 / 客户端 / 司机端）的标题与页面展示将同步生效。system / map / auth / ai 四组支持在线编辑（含高德 API 与 AI 接入 OpenAI 兼容接口），其余组只读。
+        「系统名称」为本项目核心配置：修改 system.name 并保存后，全端（后台 / 客户端 / 司机端）的标题与页面展示将同步生效。system / map / auth / ai / sms 五组支持在线编辑（含高德 API、AI 接入与短信通道），其余组只读。
       </template>
     </el-alert>
 
@@ -20,19 +20,19 @@
         </el-table-column>
         <el-table-column label="配置值" min-width="240">
           <template #default="{ row }">
-            <template v-if="isAuthSwitch(row)">
+            <template v-if="isSwitch(row)">
               <el-switch
                 :model-value="row.configValue === 'true'"
                 active-text="开启"
                 inactive-text="关闭"
-                @change="(val: boolean) => onAuthSwitchChange(row, val)"
+                @change="(val: boolean) => onSwitchChange(row, val)"
               />
             </template>
             <template v-else-if="editable(row)">
               <el-input
                 v-model="row.configValue"
                 size="small"
-                :show-password="row.configKey.endsWith('api_key')"
+                :show-password="row.configKey.endsWith('api_key') || row.configKey.endsWith('secret_key')"
                 :disabled="editingKey !== null && editingKey !== row.configKey"
               />
             </template>
@@ -49,7 +49,7 @@
               <el-button size="small" text @click="cancelEdit(row)">取消</el-button>
             </template>
             <el-button
-              v-else-if="!isAuthSwitch(row)"
+              v-else-if="!isSwitch(row)"
               size="small"
               text
               type="primary"
@@ -81,9 +81,9 @@ const editingKey = ref<string | null>(null)
 const backupValue = ref('')
 
 /** 允许行内编辑的配置组 */
-const EDITABLE_GROUPS = ['system', 'map', 'auth', 'ai']
+const EDITABLE_GROUPS = ['system', 'map', 'auth', 'ai', 'sms']
 /** 这些组的配置值允许清空（如清掉地图 Key / AI 接入信息） */
-const EMPTY_VALUE_OK_GROUPS = ['map', 'auth', 'ai']
+const EMPTY_VALUE_OK_GROUPS = ['map', 'auth', 'ai', 'sms']
 /** 布尔开关类配置：true / false 字符串 */
 const AUTH_SWITCH_KEY = 'auth.password_login_enabled'
 
@@ -91,7 +91,8 @@ const GROUP_LABEL: Record<string, string> = {
   system: '系统信息（可编辑）',
   map: '地图配置（可编辑）',
   auth: '登录配置（可编辑）',
-  ai: 'AI 服务配置（可编辑，OpenAI 兼容接口）'
+  ai: 'AI 服务配置（可编辑，OpenAI 兼容接口）',
+  sms: '短信通知（可编辑）'
 }
 
 /** ai 组各项说明（接入信息 + 简报/日报调度参数） */
@@ -105,6 +106,25 @@ const AI_TIPS: Record<string, string> = {
   'ai.daily_run_time': 'AI 日报每日执行时间（HH:mm），由后端调度任务读取',
   'ai.briefing_retention_days': 'AI 简报保留天数，超期自动清理',
   'ai.report_prompt': 'AI 日报提示词模板（支持占位符）：{date} 日期、{orderToday} 今日新增工单、{completedToday} 完成、{inProgress} 进行中、{pendingAccept} 待接单、{suspended} 暂停、{cancelled} 取消、{alarmCount} 报警数、{alarmTop} 报警分布、{exceptionToday} 异常上报、{demandPending} 待处理需求、{vehicleBusy} 作业车辆、{vehicleThird} 第三方外出、{vehicleMaintenance} 维保、{vehicleIdle} 空闲'
+}
+
+/** sms 组各项说明（事件开关 / 收件人 / 腾讯云通道 / 模板参数） */
+const SMS_TIPS: Record<string, string> = {
+  'sms.enabled': '短信通知总开关；关闭后所有短信事件都不发送',
+  'sms.mock': '模拟模式：开启后只写通知记录并打日志，不调用真实通道、不计费；联调完成后再关闭',
+  'sms.provider': '短信通道，目前支持 tencent（腾讯云短信）',
+  'sms.tencent.secret_id': '腾讯云访问密钥 SecretId，仅后台可见',
+  'sms.tencent.secret_key': '腾讯云访问密钥 SecretKey，仅后台可见',
+  'sms.tencent.sdk_app_id': '短信应用 SdkAppId（短信控制台 → 应用管理）',
+  'sms.tencent.sign_name': '短信签名内容（需已审核通过）',
+  'sms.tencent.region': '短信接口地域，默认 ap-guangzhou',
+  'sms.tpl.demand_created': '客户下单通知管理员模板；参数顺序：客户名、需求单号、施工地址、期望时间',
+  'sms.tpl.order_dispatched': '工单下发提醒司机模板；参数顺序：工单号、任务名、客户名、施工地址、计划时间',
+  'sms.tpl.order_accepted': '接单成功通知客户模板；参数顺序：工单号、司机姓名、司机电话、车牌号、计划时间',
+  'sms.admin_phones': '接收客户下单短信的管理员手机号，英文逗号分隔；留空表示发送给全部启用管理员',
+  'sms.event.demand_created': '客户下单后是否给管理员发短信',
+  'sms.event.order_dispatched': '工单下发/改派后是否提醒司机接单',
+  'sms.event.order_accepted': '司机接单后是否给下单客户发短信'
 }
 
 /** map 组各项说明（与后端代理 / 前端渲染 / mock 联调方式对应） */
@@ -156,16 +176,17 @@ function isEditableGroup(name: string) {
 }
 
 function editable(row: SysConfig) {
-  return isEditableGroup(row.groupName) && !isAuthSwitch(row)
+  return isEditableGroup(row.groupName) && !isSwitch(row)
 }
 
-function isAuthSwitch(row: SysConfig) {
-  return row.groupName === 'auth' && row.configKey === AUTH_SWITCH_KEY
+function isSwitch(row: SysConfig) {
+  return row.valueType === 'BOOLEAN' || (row.groupName === 'auth' && row.configKey === AUTH_SWITCH_KEY)
 }
 
 function rowTip(row: SysConfig) {
   if (row.groupName === 'map' && MAP_TIPS[row.configKey]) return MAP_TIPS[row.configKey]
   if (row.groupName === 'ai' && AI_TIPS[row.configKey]) return AI_TIPS[row.configKey]
+  if (row.groupName === 'sms' && SMS_TIPS[row.configKey]) return SMS_TIPS[row.configKey]
   return row.description || '-'
 }
 
@@ -198,8 +219,8 @@ async function saveRow(row: SysConfig) {
   }
 }
 
-/** auth.password_login_enabled 开关：true / false 字符串直存 */
-async function onAuthSwitchChange(row: SysConfig, val: boolean) {
+/** BOOLEAN 配置开关：true / false 字符串直存 */
+async function onSwitchChange(row: SysConfig, val: boolean) {
   const next = val ? 'true' : 'false'
   try {
     await updateConfig(row.configKey, next)

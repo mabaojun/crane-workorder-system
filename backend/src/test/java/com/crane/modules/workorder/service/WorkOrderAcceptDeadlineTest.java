@@ -5,6 +5,7 @@ import com.crane.modules.customer.mapper.CustomerMapper;
 import com.crane.modules.demand.mapper.DemandOrderMapper;
 import com.crane.modules.exception.service.ExceptionService;
 import com.crane.modules.notify.service.NotifyService;
+import com.crane.modules.sms.service.SmsNotifyService;
 import com.crane.modules.place.service.CommonPlaceService;
 import com.crane.modules.dispatch.service.DispatchCheckService;
 import com.crane.modules.staff.mapper.StaffMapper;
@@ -73,6 +74,8 @@ class WorkOrderAcceptDeadlineTest {
     private CommonPlaceService commonPlaceService;
     @Mock
     private DispatchCheckService dispatchCheckService;
+    @Mock
+    private SmsNotifyService smsNotifyService;
 
     private WorkOrderService workOrderService;
 
@@ -81,7 +84,7 @@ class WorkOrderAcceptDeadlineTest {
         workOrderService = new WorkOrderService(workOrderMapper, statusLogMapper, customerReviewMapper,
                 workHourStatMapper, staffMapper, vehicleMapper, vehicleBindingMapper, vehicleStatusLogMapper,
                 customerMapper, customerContactMapper, demandOrderMapper, systemConfigService, stateMachine,
-                notifyService, exceptionService, commonPlaceService, dispatchCheckService);
+                notifyService, exceptionService, commonPlaceService, dispatchCheckService, smsNotifyService);
     }
 
     private void stubConfig(int leadMinutes, int afterOffMinutes) {
