@@ -30,9 +30,15 @@ public class JwtUtil {
         return Keys.hmacShaKeyFor(secret.getBytes(StandardCharsets.UTF_8));
     }
 
+    /** 按默认有效期（移动端 30 天）签发业务令牌 */
     public String createToken(Long userId, String roleCode) {
+        return createToken(userId, roleCode, expireHours);
+    }
+
+    /** 按指定有效期签发业务令牌：管理员令牌用短时效，移动端沿用默认有效期 */
+    public String createToken(Long userId, String roleCode, long ttlHours) {
         Date now = new Date();
-        Date expiry = new Date(now.getTime() + expireHours * 3600_000L);
+        Date expiry = new Date(now.getTime() + ttlHours * 3600_000L);
         return Jwts.builder()
                 .subject(String.valueOf(userId))
                 .claim("typ", "access")

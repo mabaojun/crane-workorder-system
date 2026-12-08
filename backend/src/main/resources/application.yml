@@ -34,7 +34,10 @@ mybatis-plus:
 crane:
   jwt:
     secret: ${CRANE_JWT_SECRET:crane-dev-secret-change-in-prod-0123456789abcdef}
+    # 移动端（司机 / 客户）令牌有效期：保持 30 天免密登录
     expire-hours: 720
+    # 管理员令牌有效期：后台 / 大屏 / 小程序管理员身份统一 12 小时，过期需重新登录
+    admin-expire-hours: 12
   wechat:
     # 微信小程序登录（jscode2session）：生产用环境变量注入；留空表示微信登录通道未配置
     appid: ${WECHAT_APPID:}

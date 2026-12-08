@@ -21,12 +21,14 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.LocalDateTime;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -151,7 +153,7 @@ class AuthServiceTest {
     void 密码登录开关关闭时管理后台不受影响() {
         when(sysUserMapper.selectOne(any())).thenReturn(user("ACTIVE"));
         when(passwordEncoder.matches("good-password", "bcrypt-hash")).thenReturn(true);
-        when(jwtUtil.createToken(any(), any())).thenReturn("token");
+        when(jwtUtil.createToken(any(), any(), anyLong())).thenReturn("token");
 
         LoginResponse resp = authService.passwordLogin(passwordRequest("good-password"), "admin");
 
@@ -167,12 +169,37 @@ class AuthServiceTest {
         when(systemConfigService.getOrDefault("auth.password_login_enabled", "true")).thenReturn("true");
         when(sysUserMapper.selectOne(any())).thenReturn(user("ACTIVE"));
         when(passwordEncoder.matches("good-password", "bcrypt-hash")).thenReturn(true);
-        when(jwtUtil.createToken(any(), any())).thenReturn("token");
+        when(jwtUtil.createToken(any(), any(), anyLong())).thenReturn("token");
 
         LoginResponse resp = authService.passwordLogin(passwordRequest("good-password"), "mp");
 
         assertEquals("token", resp.getAccessToken());
         verify(sysUserMapper).updateById(any(SysUser.class));
+    }
+
+    /** 管理员令牌 12 小时（43200 秒），司机令牌沿用移动端 30 天（2592000 秒） */
+    @Test
+    void 管理员与司机令牌有效期按角色区分() {
+        ReflectionTestUtils.setField(authService, "expireHours", 720L);
+        ReflectionTestUtils.setField(authService, "adminExpireHours", 12L);
+        when(systemConfigService.getOrDefault("auth.password_login_enabled", "true")).thenReturn("true");
+        when(passwordEncoder.matches("good-password", "bcrypt-hash")).thenReturn(true);
+        when(jwtUtil.createToken(any(), any(), anyLong())).thenReturn("token");
+
+        SysUser admin = user("ACTIVE");
+        admin.setRoleId(1L);
+        when(sysUserMapper.selectOne(any())).thenReturn(admin);
+        LoginResponse adminResp = authService.passwordLogin(passwordRequest("good-password"), "admin");
+
+        SysUser driver = user("ACTIVE");
+        driver.setRoleId(2L);
+        when(sysUserMapper.selectOne(any())).thenReturn(driver);
+        LoginResponse driverResp = authService.passwordLogin(passwordRequest("good-password"), "mp");
+
+        assertEquals(12 * 3600, adminResp.getExpiresIn());
+        assertEquals("ADMIN", adminResp.getRole());
+        assertEquals(720 * 3600, driverResp.getExpiresIn());
+        assertEquals("DRIVER", driverResp.getRole());
     }
 
     private SmsLoginRequest smsLoginRequest() {

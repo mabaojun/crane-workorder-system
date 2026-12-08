@@ -96,9 +96,13 @@ public class AuthService {
     @Value("${crane.sms.mock:true}")
     private boolean smsMock;
 
-    /** 令牌有效期（小时），与 JwtUtil 读取同一配置键 */
+    /** 移动端（司机 / 客户）令牌有效期（小时），与 JwtUtil 读取同一配置键 */
     @Value("${crane.jwt.expire-hours:720}")
     private long expireHours;
+
+    /** 管理员令牌有效期（小时）：后台 / 大屏 / 小程序管理员身份统一短时效 */
+    @Value("${crane.jwt.admin-expire-hours:12}")
+    private long adminExpireHours;
 
     /** 账号密码登录（API-AUTH-004）：username 即手机号，未携带客户端标识时按管理后台处理 */
     public LoginResponse passwordLogin(PasswordLoginRequest req) {
@@ -505,15 +509,21 @@ public class AuthService {
 
     /** 按指定角色签发令牌（多角色账号登录后选择身份时使用） */
     private LoginResponse issueToken(SysUser user, String role) {
+        long ttl = tokenTtlHours(role);
         LoginResponse resp = new LoginResponse();
         resp.setTokenType("Bearer");
-        resp.setAccessToken(jwtUtil.createToken(user.getId(), role));
-        resp.setExpiresIn(expireHours * 3600);
+        resp.setAccessToken(jwtUtil.createToken(user.getId(), role, ttl));
+        resp.setExpiresIn(ttl * 3600);
         resp.setRole(role);
         resp.setAvailableRoles(availableRoles(roleCodes(user)));
         resp.setPermissions(permissionMapper.selectPermissionCodes(ROLE_ID_BY_CODE.get(role)));
         resp.setBound(STATUS_ACTIVE.equals(user.getStatus()));
         return resp;
+    }
+
+    /** 角色对应令牌有效期：管理员 12 小时（管理侧终端），司机 / 客户沿用移动端长期有效期 */
+    private long tokenTtlHours(String role) {
+        return "ADMIN".equals(role) ? adminExpireHours : expireHours;
     }
 
     /**
