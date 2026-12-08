@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 登录页：仅保留「账号密码登录」与「微信授权登录」两种方式，登录后按角色分流
+// 登录页：仅保留「账号密码登录」与「手机号快捷登录」两种方式，登录后按角色分流
 import { computed, ref } from 'vue'
 import { onShow } from '@dcloudio/uni-app'
 import { getBranding, loadBranding } from '@crane/shared/api/branding'
@@ -105,36 +105,36 @@ function goAgreement() {
   uni.navigateTo({ url: '/pages/agreement' })
 }
 
-/** 微信一键登录（仅小程序通道渲染）：uni.login 取 code → 已绑定直登，未绑定引导授权手机号 */
-const wxLogging = ref(false)
+/** 手机号快捷登录（仅小程序通道渲染）：静默取登录 code → 已绑定直登，未绑定引导手机号快速验证 */
+const quickLogging = ref(false)
 const bindVisible = ref(false)
 const bindTicket = ref('')
 const bindSubmitting = ref(false)
 
-/** uni.login 取微信登录 code（单次有效） */
-function getWechatCode(): Promise<string> {
+/** 静默获取小程序登录 code（单次有效，不弹授权框） */
+function getLoginCode(): Promise<string> {
   return new Promise((resolve, reject) => {
     uni.login({
       provider: 'weixin',
       success: (res) => {
         if (res.code) resolve(res.code)
-        else reject(new Error('微信授权失败，请重试'))
+        else reject(new Error('登录授权失败，请重试'))
       },
-      fail: (err) => reject(new Error(err.errMsg || '微信授权失败，请重试'))
+      fail: (err) => reject(new Error(err.errMsg || '登录授权失败，请重试'))
     })
   })
 }
 
-async function wechatLogin() {
-  if (wxLogging.value) return
-  wxLogging.value = true
+async function quickLogin() {
+  if (quickLogging.value) return
+  quickLogging.value = true
   try {
-    uni.showLoading({ title: '微信登录中' })
-    const code = await getWechatCode()
+    uni.showLoading({ title: '登录中' })
+    const code = await getLoginCode()
     const res = await auth.wechatLogin(code)
     uni.hideLoading()
     if (res.needBind) {
-      // 首次登录：凭 bindTicket 授权微信手机号后激活
+      // 首次登录：凭 bindTicket 完成手机号快速验证后激活
       bindTicket.value = res.bindTicket || ''
       bindVisible.value = true
       return
@@ -144,7 +144,7 @@ async function wechatLogin() {
     uni.hideLoading()
     toastError(e)
   } finally {
-    wxLogging.value = false
+    quickLogging.value = false
   }
 }
 
@@ -164,11 +164,11 @@ async function onGetPhoneNumber(e: any) {
   }
   const phoneCode = e?.detail?.code
   if (!phoneCode) {
-    uni.showToast({ title: '当前微信版本过低，请升级后重试', icon: 'none' })
+    uni.showToast({ title: '当前版本过低，请升级后重试', icon: 'none' })
     return
   }
   if (!bindTicket.value) {
-    uni.showToast({ title: '绑定凭据已失效，请重新微信登录', icon: 'none' })
+    uni.showToast({ title: '绑定凭据已失效，请重新登录', icon: 'none' })
     cancelBind()
     return
   }
@@ -198,12 +198,12 @@ function cancelBind() {
     <view class="brand">
       <view class="logo">{{ logoText }}</view>
       <text class="name">{{ systemName }}</text>
-      <text class="sub">账号密码 / 微信授权统一入口</text>
+      <text class="sub">账号密码 / 手机号快捷登录</text>
     </view>
 
     <view class="form">
       <view class="role-entry">
-        <text class="role-note">仅支持账号密码与微信授权登录</text>
+        <text class="role-note">仅支持账号密码与手机号快捷登录</text>
         <text class="role-link" @tap="adminEntry">管理员入口</text>
       </view>
       <view class="field">
@@ -232,9 +232,9 @@ function cancelBind() {
       <button class="submit" :disabled="!canSubmit" @click="doLogin">账号密码登录</button>
       <!-- #ifdef MP-WEIXIN -->
       <view class="login-divider"><text>或</text></view>
-      <button class="wechat" :disabled="wxLogging" @click="wechatLogin">
-        <uni-icons type="weixin" size="20" color="#ffffff" />
-        <text>微信授权登录</text>
+      <button class="quick-login" :disabled="quickLogging" @click="quickLogin">
+        <uni-icons type="phone-filled" size="20" color="#1a6bff" />
+        <text>手机号快捷登录</text>
       </button>
       <!-- #endif -->
     </view>
@@ -271,19 +271,19 @@ function cancelBind() {
       </view>
     </view>
 
-    <!-- 微信授权后绑定管理员预留手机号（首次登录激活，免短信） -->
+    <!-- 手机号快速验证：首次登录绑定管理员预留手机号完成激活（免短信） -->
     <view v-if="bindVisible" class="role-mask">
       <view class="bind-panel">
-        <text class="role-kicker">WECHAT · BIND</text>
+        <text class="role-kicker">PHONE · VERIFY</text>
         <text class="role-heading">绑定预留手机号</text>
-        <text class="role-hint">首次微信登录需绑定管理员预留的手机号完成激活，手机号由微信安全提供</text>
+        <text class="role-hint">首次登录需绑定管理员预留的手机号完成激活</text>
         <button
           class="bind-submit"
           open-type="getPhoneNumber"
           :disabled="bindSubmitting || !bindTicket"
           @getphonenumber="onGetPhoneNumber"
         >
-          {{ bindSubmitting ? '绑定中…' : '微信手机号一键绑定' }}
+          {{ bindSubmitting ? '绑定中…' : '手机号快捷登录' }}
         </button>
         <text class="bind-cancel" @click="cancelBind">暂不绑定，返回登录</text>
       </view>
@@ -415,7 +415,7 @@ function cancelBind() {
   height: 1px;
   background: var(--line);
 }
-.wechat {
+.quick-login {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -423,13 +423,18 @@ function cancelBind() {
   height: 50px;
   line-height: 1;
   border-radius: var(--radius);
-  background: #07c160;
-  color: #fff;
+  background: var(--panel);
+  border: 1px solid #bfdbfe;
+  color: var(--brand);
   font-size: 17px;
   font-weight: 600;
 }
-.wechat::after {
+.quick-login::after {
   border: none;
+}
+.quick-login[disabled] {
+  opacity: 0.5;
+  color: var(--brand);
 }
 .footer {
   margin-top: auto;
@@ -533,7 +538,7 @@ function cancelBind() {
   color: rgba(255, 255, 255, 0.58);
 }
 
-/* 微信授权后绑定手机号：与身份选择面板同一深色视觉 */
+/* 手机号快速验证弹窗：与身份选择面板同一深色视觉 */
 .bind-panel {
   width: 100%;
   box-sizing: border-box;
@@ -549,14 +554,14 @@ function cancelBind() {
   height: 48px;
   line-height: 48px;
   border-radius: 12px;
-  background: #07c160;
+  background: linear-gradient(135deg, #1a6bff, #0b4fd6);
   color: #fff;
   font-size: 17px;
   font-weight: 600;
 }
 .bind-submit[disabled] {
   opacity: 0.5;
-  background: #07c160;
+  background: linear-gradient(135deg, #1a6bff, #0b4fd6);
   color: #fff;
 }
 .bind-cancel {
