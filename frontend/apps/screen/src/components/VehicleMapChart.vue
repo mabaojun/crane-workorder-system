@@ -18,12 +18,13 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { WORK_ORDER_STATUS_LABEL } from '@crane/shared'
+import { VEHICLE_TYPE_LABEL, WORK_ORDER_STATUS_LABEL } from '@crane/shared'
 import type { VehicleMapPoint } from '@crane/shared/api/stat'
 import { getAmapPublicKeys } from '@crane/shared/api/map'
 import { statStore } from '../store/stat'
 import ScreenPanel from './ScreenPanel.vue'
 import echarts from '../charts/echarts'
+import { fmtMDHM } from '../utils/format'
 
 // 优先加载高德 JSAPI 2.0 渲染真实底图；Key 未配置或加载失败时降级为 ECharts 点位示意图（06 §8.3）
 const mode = ref<'amap' | 'echarts' | null>(null)
@@ -33,6 +34,8 @@ let chart: echarts.ECharts | null = null
 let amap: any = null
 let infoWindow: any = null
 let markers: any[] = []
+/** 当前打开气泡的工单号：15s 刷新后按工单号回填最新作业时间，避免弹窗内容变旧 */
+let activeOrderNo: string | null = null
 
 /** 默认中心点：公司驻地（济南），无点位时展示 */
 const DEFAULT_CENTER = { lng: 116.467703, lat: 36.189255 }
@@ -53,6 +56,30 @@ function groupOf(p: VehicleMapPoint) {
 
 function statusLabel(s: string): string {
   return WORK_ORDER_STATUS_LABEL[s] ?? s
+}
+
+/** 车辆展示：规格优先（25吨 / 举升20米 / 板车），缺规格时回退用车种类 */
+function vehicleText(p: VehicleMapPoint): string {
+  const spec = (p.vehicleSpec || '').trim()
+  const type = p.vehicleType ? (VEHICLE_TYPE_LABEL[p.vehicleType] ?? p.vehicleType) : ''
+  if (!spec) return type || '--'
+  if (!type) return spec
+  const typeCore = type.replace(/（.*?）/g, '')
+  return spec.includes(typeCore) ? spec : `${spec} · ${type}`
+}
+
+/** 作业时间：计划开工 → 实际开始 → 施工受阻（仅受阻状态展示），按发生顺序逐行给出 */
+function workTimeLines(p: VehicleMapPoint): string[] {
+  const lines: string[] = []
+  if (p.expectedStartAt) lines.push(`${fmtMDHM(p.expectedStartAt)} 计划开工`)
+  if (p.startedAt) lines.push(`${fmtMDHM(p.startedAt)} 实际开始`)
+  if (p.status === 'SUSPENDED' && p.suspendedAt) lines.push(`${fmtMDHM(p.suspendedAt)} 施工受阻`)
+  return lines.length ? lines : ['--']
+}
+
+function popupRow(label: string, value: string): string {
+  return `<div class="vmap-popup-row"><span class="vmap-popup-k">${label}</span>` +
+    `<span class="vmap-popup-v">${value}</span></div>`
 }
 
 function escapeHtml(val: string | null | undefined): string {
@@ -99,19 +126,42 @@ async function initAmap(jsapiKey: string, securityJscode: string) {
     mapStyle: 'amap://styles/dark',
     viewMode: '2D'
   })
-  infoWindow = new AMap.InfoWindow({ offset: new AMap.Pixel(0, -14) })
+  infoWindow = new AMap.InfoWindow({ isCustom: true, offset: new AMap.Pixel(0, -16) })
+  infoWindow.on('close', () => {
+    activeOrderNo = null
+  })
+}
+
+/** 点位气泡：司机 / 车辆 / 作业时间为主，附工单号与最后更新时间；点击关闭按钮收起 */
+function buildPopup(p: VehicleMapPoint): HTMLElement {
+  const color = p.alarm ? '#fb4d63' : groupOf(p).color
+  const root = document.createElement('div')
+  root.className = 'vmap-popup'
+  root.innerHTML =
+    '<div class="vmap-popup-head">' +
+      `<span class="vmap-popup-plate">${escapeHtml(p.plateNo || '未知车辆')}</span>` +
+      `<span class="vmap-popup-status" style="color:${color};border-color:${color}66;background:${color}1f">` +
+        `${escapeHtml(statusLabel(p.status))}</span>` +
+      '<button type="button" class="vmap-popup-close" aria-label="关闭">×</button>' +
+    '</div>' +
+    '<div class="vmap-popup-body">' +
+      popupRow('司机', escapeHtml(p.staffName || '--')) +
+      popupRow('车辆', escapeHtml(vehicleText(p))) +
+      popupRow('作业时间', workTimeLines(p).map((line) => escapeHtml(line)).join('<br/>')) +
+      popupRow('工单', escapeHtml(p.orderNo || '--')) +
+      popupRow('最后更新', escapeHtml(fmtMDHM(p.updatedAt))) +
+    '</div>'
+  root.querySelector('.vmap-popup-close')?.addEventListener('click', () => {
+    activeOrderNo = null
+    infoWindow?.close()
+  })
+  return root
 }
 
 function openInfo(p: VehicleMapPoint) {
   if (!amap || !infoWindow) return
-  infoWindow.setContent(
-    `<div style="padding:6px 8px;font-size:12px;line-height:1.7;color:#1f2d3d;white-space:nowrap;">` +
-      `<b>${escapeHtml(p.plateNo)}</b><br/>` +
-      `车型：${escapeHtml(p.vehicleSpec || '--')}<br/>` +
-      `司机：${escapeHtml(p.staffName || '--')}<br/>` +
-      `工单：${escapeHtml(p.orderNo || '--')}<br/>` +
-      `状态：${escapeHtml(statusLabel(p.status))}</div>`
-  )
+  activeOrderNo = p.orderNo ?? null
+  infoWindow.setContent(buildPopup(p))
   infoWindow.open(amap, [p.lng, p.latitude])
 }
 
@@ -153,8 +203,20 @@ function renderAmap() {
     markers.push(marker)
   }
 
+  // 15s 刷新：气泡打开时按工单号回填最新作业时间；点位消失则收起气泡
+  if (activeOrderNo) {
+    const fresh = points.value.find((item) => item.orderNo === activeOrderNo)
+    if (fresh) {
+      infoWindow?.setContent(buildPopup(fresh))
+    } else {
+      activeOrderNo = null
+      infoWindow?.close()
+    }
+  }
+
   if (points.value.length) {
-    amap.setFitView(markers, false, [60, 60, 60, 60])
+    // 用户正在查看点位气泡时不重置视野，避免地图在刷新时跳回全量点位
+    if (!activeOrderNo) amap.setFitView(markers, false, [60, 60, 60, 60])
   } else {
     amap.setZoomAndCenter(11, [DEFAULT_CENTER.lng, DEFAULT_CENTER.lat])
   }
@@ -182,10 +244,12 @@ function render() {
       plateNo: p.plateNo,
       vehicleType: p.vehicleType,
       vehicleSpec: p.vehicleSpec,
+      vehicleText: vehicleText(p),
       staffName: p.staffName,
       orderNo: p.orderNo,
       statusText: statusLabel(p.status),
-      updatedAt: p.updatedAt
+      workTime: workTimeLines(p).join('<br/>'),
+      updatedAtText: fmtMDHM(p.updatedAt)
     }))
 
   const series: Record<string, unknown>[] = GROUPS.map((g) => ({
@@ -230,10 +294,12 @@ function render() {
           const d = params.data
           const lines = [
             `<b>${d.plateNo}</b>`,
-            `车型：${d.vehicleSpec || '--'}`,
             `司机：${d.staffName || '--'}`,
+            `车辆：${d.vehicleText || '--'}`,
+            `作业时间：${d.workTime || '--'}`,
             `工单：${d.orderNo || '--'}`,
-            `状态：${d.statusText}`
+            `状态：${d.statusText}`,
+            `最后更新：${d.updatedAtText}`
           ]
           return lines.join('<br/>')
         }
@@ -310,6 +376,7 @@ watch(
 onUnmounted(() => {
   markers.forEach((m) => m.setMap(null))
   markers = []
+  activeOrderNo = null
   infoWindow?.close()
   infoWindow = null
   amap?.destroy()
@@ -384,5 +451,87 @@ onUnmounted(() => {
   color: var(--sub);
   font-size: 13px;
   pointer-events: none;
+}
+</style>
+
+<style>
+/* 高德信息窗内容由 JS 动态创建，不经过 SFC 模板，需用全局样式（类名带 vmap- 前缀避免污染） */
+.vmap-popup {
+  min-width: 248px;
+  max-width: 320px;
+  padding: 10px 12px 11px;
+  border-radius: 8px;
+  background: linear-gradient(180deg, rgba(12, 26, 50, 0.98), rgba(7, 16, 33, 0.98));
+  border: 1px solid rgba(64, 156, 255, 0.45);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5), inset 0 0 0 1px rgba(56, 189, 248, 0.06);
+  color: var(--txt);
+  font-family: 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+  font-size: 13px;
+  line-height: 1.65;
+  pointer-events: auto;
+}
+
+.vmap-popup-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 7px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid rgba(64, 156, 255, 0.18);
+}
+
+.vmap-popup-plate {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  color: var(--cyan2);
+  white-space: nowrap;
+}
+
+.vmap-popup-status {
+  margin-left: auto;
+  padding: 0 7px;
+  border: 1px solid;
+  border-radius: 3px;
+  font-size: 11px;
+  line-height: 17px;
+  white-space: nowrap;
+}
+
+.vmap-popup-close {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--sub);
+  font-size: 16px;
+  line-height: 18px;
+  cursor: pointer;
+}
+
+.vmap-popup-close:hover {
+  color: var(--txt);
+  background: rgba(64, 156, 255, 0.14);
+}
+
+.vmap-popup-row {
+  display: flex;
+  gap: 10px;
+}
+
+.vmap-popup-k {
+  flex: none;
+  width: 60px;
+  color: var(--sub);
+}
+
+.vmap-popup-v {
+  flex: 1;
+  min-width: 0;
+  color: var(--txt);
+  word-break: break-all;
 }
 </style>

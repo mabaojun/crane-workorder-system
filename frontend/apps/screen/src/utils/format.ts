@@ -19,6 +19,14 @@ export function fmtHM(iso: string | null | undefined): string {
   return `${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
+/** ISO 时间转 MM-DD HH:mm（跨天场景保留日期），非法或空返回 -- */
+export function fmtMDHM(iso: string | null | undefined): string {
+  if (!iso) return '--'
+  const d = new Date(iso)
+  if (isNaN(d.getTime())) return '--'
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
+
 export function truncate(text: string | null | undefined, max: number): string {
   if (!text) return ''
   return text.length > max ? `${text.slice(0, max)}…` : text

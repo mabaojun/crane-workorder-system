@@ -122,6 +122,12 @@ export interface VehicleMapPoint {
   lng: number
   latitude: number
   alarm: boolean
+  /** 计划开工时间（工单预计开始时间） */
+  expectedStartAt?: string | null
+  /** 实际开工时间（工单进入进行中） */
+  startedAt?: string | null
+  /** 施工受阻时间 */
+  suspendedAt?: string | null
   updatedAt: string
 }
 

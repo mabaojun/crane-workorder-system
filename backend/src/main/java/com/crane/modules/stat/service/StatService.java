@@ -220,6 +220,10 @@ public class StatService {
             point.setLng(order.getLongitude());
             point.setLatitude(order.getLatitude());
             point.setAlarm(isNotArrived(order, now, graceMinutes) || isNotCheckedIn(order, now, checkinMinutes));
+            // 点位弹窗展示作业时间：计划开工 / 实际开始 / 受阻时间，均直接取工单只读字段
+            point.setExpectedStartAt(order.getExpectedStartAt());
+            point.setStartedAt(order.getStartedAt());
+            point.setSuspendedAt(order.getSuspendedAt());
             point.setUpdatedAt(order.getUpdatedAt());
             points.add(point);
         }

@@ -210,6 +210,13 @@ public final class StatDtos {
         private BigDecimal lng;
         private BigDecimal latitude;
         private boolean alarm;
+        /** 计划开工时间（工单预计开始时间） */
+        private LocalDateTime expectedStartAt;
+        /** 实际开工时间（司机签到后工单转进行中） */
+        private LocalDateTime startedAt;
+        /** 施工受阻时间 */
+        private LocalDateTime suspendedAt;
+        /** 最后更新时间 */
         private LocalDateTime updatedAt;
     }
 

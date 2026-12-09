@@ -46,6 +46,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
@@ -377,6 +378,9 @@ class StatServiceTest {
         WorkOrder calm = workOrder(102L, "GD202610180102", "SUSPENDED", 5L, 7L);
         calm.setLongitude(new BigDecimal("117.20"));
         calm.setLatitude(new BigDecimal("36.80"));
+        calm.setExpectedStartAt(now.minusHours(2));
+        calm.setStartedAt(now.minusHours(1));
+        calm.setSuspendedAt(now.minusMinutes(20));
         calm.setUpdatedAt(now.minusMinutes(5));
         when(workOrderMapper.selectList(any())).thenReturn(List.of(withAlarm, noCoordinates, calm));
         when(vehicleMapper.selectCount(any())).thenReturn(10L);
@@ -396,6 +400,13 @@ class StatServiceTest {
         assertEquals("PENDING_ARRIVE", points.get(0).getStatus());
         assertEquals("GD202610180102", points.get(1).getOrderNo());
         assertTrue(!points.get(1).isAlarm());
+        // 作业时间字段随点位返回：未开工只有计划开工，已开工/受阻补齐实际开始与受阻时间
+        assertEquals(now.minusMinutes(30), points.get(0).getExpectedStartAt());
+        assertNull(points.get(0).getStartedAt());
+        assertNull(points.get(0).getSuspendedAt());
+        assertEquals(now.minusHours(2), points.get(1).getExpectedStartAt());
+        assertEquals(now.minusHours(1), points.get(1).getStartedAt());
+        assertEquals(now.minusMinutes(20), points.get(1).getSuspendedAt());
     }
 
     /** 员工绩效：完工率保留两位小数，按工单数倒序 */
