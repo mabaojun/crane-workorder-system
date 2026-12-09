@@ -24,7 +24,7 @@ import { getAmapPublicKeys } from '@crane/shared/api/map'
 import { statStore } from '../store/stat'
 import ScreenPanel from './ScreenPanel.vue'
 import echarts from '../charts/echarts'
-import { fmtMDHM } from '../utils/format'
+import { fmtHM, fmtMDHM } from '../utils/format'
 
 // 优先加载高德 JSAPI 2.0 渲染真实底图；Key 未配置或加载失败时降级为 ECharts 点位示意图（06 §8.3）
 const mode = ref<'amap' | 'echarts' | null>(null)
@@ -34,14 +34,45 @@ let chart: echarts.ECharts | null = null
 let amap: any = null
 let infoWindow: any = null
 let markers: any[] = []
-/** 当前打开气泡的工单号：15s 刷新后按工单号回填最新作业时间，避免弹窗内容变旧 */
-let activeOrderNo: string | null = null
+/** 当前打开气泡的点位键：15s 刷新后按坐标回填最新数据，避免弹窗内容变旧 */
+let activeGroupKey: string | null = null
+
+/** 同一坐标的多个工单合并为一个点位，点击气泡列出该位置的全部司机 / 车辆 / 作业时间 */
+interface MapPointGroup {
+  key: string
+  lng: number
+  latitude: number
+  points: VehicleMapPoint[]
+  alarm: boolean
+  color: string
+}
 
 /** 默认中心点：公司驻地（济南），无点位时展示 */
 const DEFAULT_CENTER = { lng: 116.467703, lat: 36.189255 }
 
 const map = computed(() => statStore.vehicleMap)
 const points = computed(() => statStore.vehicleMap?.points ?? [])
+
+/** 工单点位按坐标聚合（5 位小数约 1 米），避免同一地址的多台车叠成一个点后只能看到一台 */
+const groups = computed<MapPointGroup[]>(() => {
+  const byKey = new Map<string, MapPointGroup>()
+  for (const p of points.value) {
+    const key = `${p.lng.toFixed(5)},${p.latitude.toFixed(5)}`
+    let g = byKey.get(key)
+    if (!g) {
+      g = { key, lng: p.lng, latitude: p.latitude, points: [], alarm: false, color: '#38bdf8' }
+      byKey.set(key, g)
+    }
+    g.points.push(p)
+    if (p.alarm) g.alarm = true
+  }
+  const list = [...byKey.values()]
+  for (const g of list) {
+    g.points.sort(comparePoints)
+    g.color = groupColor(g)
+  }
+  return list
+})
 
 // 三态图例（06 §6.2 语义色映射）
 const GROUPS = [
@@ -74,6 +105,53 @@ function workTimeLines(p: VehicleMapPoint): string[] {
   if (p.expectedStartAt) lines.push(`${fmtMDHM(p.expectedStartAt)} 计划开工`)
   if (p.startedAt) lines.push(`${fmtMDHM(p.startedAt)} 实际开始`)
   if (p.status === 'SUSPENDED' && p.suspendedAt) lines.push(`${fmtMDHM(p.suspendedAt)} 施工受阻`)
+  return lines.length ? lines : ['--']
+}
+
+const STATUS_RANK: Record<string, number> = {
+  SUSPENDED: 0,
+  IN_PROGRESS: 1,
+  PENDING_ARRIVE: 2,
+  PENDING_ACCEPT: 3
+}
+
+function comparePoints(a: VehicleMapPoint, b: VehicleMapPoint): number {
+  if (a.alarm !== b.alarm) return a.alarm ? -1 : 1
+  const ra = STATUS_RANK[a.status] ?? 9
+  const rb = STATUS_RANK[b.status] ?? 9
+  if (ra !== rb) return ra - rb
+  return (a.plateNo || '').localeCompare(b.plateNo || '')
+}
+
+/** 多点位颜色取最高严重度：报警/受阻红、进行中蓝、其余黄 */
+function groupColor(g: MapPointGroup): string {
+  if (g.alarm) return '#fb4d63'
+  if (g.points.some((p) => p.status === 'SUSPENDED')) return '#fb4d63'
+  if (g.points.some((p) => p.status === 'IN_PROGRESS')) return '#38bdf8'
+  return '#ffd54f'
+}
+
+function sameDay(a: string, b: string): boolean {
+  const da = new Date(a)
+  const db = new Date(b)
+  return !isNaN(da.getTime()) && !isNaN(db.getTime()) && da.toDateString() === db.toDateString()
+}
+
+/** 多车列表的作业时间：按计划 / 开始 / 受阻逐行，同一天只显示时刻，跨天保留日期 */
+function workTimeCompactLines(p: VehicleMapPoint): string[] {
+  const lines: string[] = []
+  if (p.expectedStartAt) lines.push(`计划 ${fmtMDHM(p.expectedStartAt)}`)
+  if (p.startedAt) {
+    const start = p.expectedStartAt && sameDay(p.expectedStartAt, p.startedAt)
+      ? fmtHM(p.startedAt)
+      : fmtMDHM(p.startedAt)
+    lines.push(`开始 ${start}`)
+  }
+  if (p.status === 'SUSPENDED' && p.suspendedAt) {
+    const ref = p.startedAt || p.expectedStartAt
+    const susp = ref && sameDay(ref, p.suspendedAt) ? fmtHM(p.suspendedAt) : fmtMDHM(p.suspendedAt)
+    lines.push(`受阻 ${susp}`)
+  }
   return lines.length ? lines : ['--']
 }
 
@@ -128,12 +206,19 @@ async function initAmap(jsapiKey: string, securityJscode: string) {
   })
   infoWindow = new AMap.InfoWindow({ isCustom: true, offset: new AMap.Pixel(0, -16) })
   infoWindow.on('close', () => {
-    activeOrderNo = null
+    activeGroupKey = null
   })
 }
 
-/** 点位气泡：司机 / 车辆 / 作业时间为主，附工单号与最后更新时间；点击关闭按钮收起 */
-function buildPopup(p: VehicleMapPoint): HTMLElement {
+function bindClose(root: HTMLElement) {
+  root.querySelector('.vmap-popup-close')?.addEventListener('click', () => {
+    activeGroupKey = null
+    infoWindow?.close()
+  })
+}
+
+/** 单车点位气泡：司机 / 车辆 / 作业时间为主，附工单号与最后更新时间 */
+function buildSinglePopup(p: VehicleMapPoint): HTMLElement {
   const color = p.alarm ? '#fb4d63' : groupOf(p).color
   const root = document.createElement('div')
   root.className = 'vmap-popup'
@@ -151,72 +236,115 @@ function buildPopup(p: VehicleMapPoint): HTMLElement {
       popupRow('工单', escapeHtml(p.orderNo || '--')) +
       popupRow('最后更新', escapeHtml(fmtMDHM(p.updatedAt))) +
     '</div>'
-  root.querySelector('.vmap-popup-close')?.addEventListener('click', () => {
-    activeOrderNo = null
-    infoWindow?.close()
-  })
+  bindClose(root)
   return root
 }
 
-function openInfo(p: VehicleMapPoint) {
-  if (!amap || !infoWindow) return
-  activeOrderNo = p.orderNo ?? null
-  infoWindow.setContent(buildPopup(p))
-  infoWindow.open(amap, [p.lng, p.latitude])
+/** 多点位气泡：列出同一位置的全部司机 / 车辆 / 作业时间，按报警与状态严重度排序 */
+function buildGroupPopup(g: MapPointGroup): HTMLElement {
+  const alarmCount = g.points.filter((p) => p.alarm).length
+  const items = g.points
+    .map((p) => {
+      const color = p.alarm ? '#fb4d63' : groupOf(p).color
+      const times = workTimeCompactLines(p)
+        .map((line) => `<i>${escapeHtml(line)}</i>`)
+        .join('')
+      return (
+        `<div class="vmap-grow" title="${escapeHtml(p.orderNo || '')}">` +
+          `<span class="vmap-gveh"><b>${escapeHtml(p.plateNo || '未知车辆')}</b>` +
+            `<em>${escapeHtml(vehicleText(p))}</em></span>` +
+          `<span class="vmap-gdriver">${escapeHtml(p.staffName || '--')}</span>` +
+          `<span class="vmap-gtime">${times}</span>` +
+          `<span class="vmap-gstatus" style="color:${color};border-color:${color}66;background:${color}1f">` +
+            `${escapeHtml(statusLabel(p.status))}</span>` +
+        '</div>'
+      )
+    })
+    .join('')
+
+  const root = document.createElement('div')
+  root.className = 'vmap-popup vmap-popup-group'
+  root.innerHTML =
+    '<div class="vmap-popup-head">' +
+      `<span class="vmap-popup-title">该点位 ${g.points.length} 台车</span>` +
+      (alarmCount ? `<span class="vmap-popup-alert">${alarmCount} 条报警</span>` : '') +
+      '<button type="button" class="vmap-popup-close" aria-label="关闭">×</button>' +
+    '</div>' +
+    `<div class="vmap-popup-list">${items}</div>`
+  bindClose(root)
+  // 列表滚动时阻止事件冒泡到地图，避免滚轮被识别为地图缩放
+  root.querySelector('.vmap-popup-list')?.addEventListener('wheel', (e) => e.stopPropagation(), { passive: true })
+  return root
 }
 
-/** 高德点位：普通点位三色圆点，异常点位叠加红色光圈 */
+function buildPopup(g: MapPointGroup): HTMLElement {
+  return g.points.length === 1 ? buildSinglePopup(g.points[0]) : buildGroupPopup(g)
+}
+
+function openInfo(g: MapPointGroup) {
+  if (!amap || !infoWindow) return
+  activeGroupKey = g.key
+  infoWindow.setContent(buildPopup(g))
+  infoWindow.open(amap, [g.lng, g.latitude])
+}
+
+/** 高德点位：同坐标聚合为一个圆点，多点位显示台数；异常点位叠加红色光圈 */
 function renderAmap() {
   const AMap = window.AMap
   if (!amap || !AMap) return
   markers.forEach((m) => m.setMap(null))
   markers = []
 
-  for (const p of points.value) {
-    const color = p.alarm ? '#fb4d63' : groupOf(p).color
-    if (p.alarm) {
+  for (const g of groups.value) {
+    const color = g.color
+    const count = g.points.length
+    const size = count > 1 ? Math.min(16 + (count - 2) * 2, 30) : 14
+    if (g.alarm) {
       const halo = new AMap.CircleMarker({
-        center: [p.lng, p.latitude],
-        radius: 14,
-        strokeColor: color,
+        center: [g.lng, g.latitude],
+        radius: size / 2 + 6,
+        strokeColor: '#fb4d63',
         strokeOpacity: 0.45,
         strokeWeight: 1,
-        fillColor: color,
+        fillColor: '#fb4d63',
         fillOpacity: 0.18,
         zIndex: 100
       })
       halo.setMap(amap)
       markers.push(halo)
     }
-    const marker = new AMap.CircleMarker({
-      center: [p.lng, p.latitude],
-      radius: p.alarm ? 8 : 6,
-      strokeColor: '#0a1526',
-      strokeWeight: 1.5,
-      fillColor: color,
-      fillOpacity: 1,
-      cursor: 'pointer',
-      zIndex: 110
+    const dot = document.createElement('div')
+    dot.className = count > 1 ? 'vmap-dot multi' : 'vmap-dot'
+    dot.style.width = `${size}px`
+    dot.style.height = `${size}px`
+    dot.style.background = color
+    dot.title = count > 1 ? `该点位 ${count} 台车` : g.points[0].plateNo
+    if (count > 1) dot.textContent = String(count)
+    const marker = new AMap.Marker({
+      position: [g.lng, g.latitude],
+      content: dot,
+      anchor: 'center',
+      zIndex: g.alarm ? 120 : 110
     })
-    marker.on('click', () => openInfo(p))
+    marker.on('click', () => openInfo(g))
     marker.setMap(amap)
     markers.push(marker)
   }
 
-  // 15s 刷新：气泡打开时按工单号回填最新作业时间；点位消失则收起气泡
-  if (activeOrderNo) {
-    const fresh = points.value.find((item) => item.orderNo === activeOrderNo)
+  // 15s 刷新：气泡打开时按点位键回填最新数据；点位消失则收起气泡
+  if (activeGroupKey) {
+    const fresh = groups.value.find((g) => g.key === activeGroupKey)
     if (fresh) {
       infoWindow?.setContent(buildPopup(fresh))
     } else {
-      activeOrderNo = null
+      activeGroupKey = null
       infoWindow?.close()
     }
   }
 
   if (points.value.length) {
     // 用户正在查看点位气泡时不重置视野，避免地图在刷新时跳回全量点位
-    if (!activeOrderNo) amap.setFitView(markers, false, [60, 60, 60, 60])
+    if (!activeGroupKey) amap.setFitView(markers, false, [60, 60, 60, 60])
   } else {
     amap.setZoomAndCenter(11, [DEFAULT_CENTER.lng, DEFAULT_CENTER.lat])
   }
@@ -376,7 +504,7 @@ watch(
 onUnmounted(() => {
   markers.forEach((m) => m.setMap(null))
   markers = []
-  activeOrderNo = null
+  activeGroupKey = null
   infoWindow?.close()
   infoWindow = null
   amap?.destroy()
@@ -533,5 +661,135 @@ onUnmounted(() => {
   min-width: 0;
   color: var(--txt);
   word-break: break-all;
+}
+
+/* 点位圆点：单点无数字，多点显示台数 */
+.vmap-dot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 2px solid #0a1526;
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.45);
+  color: #06101f;
+  font-family: 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  user-select: none;
+}
+
+.vmap-dot.multi {
+  font-size: 11px;
+}
+
+/* 多点位气泡：同一位置多台车的清单 */
+.vmap-popup-group {
+  min-width: 384px;
+  max-width: 440px;
+  padding: 9px 11px 10px;
+}
+
+.vmap-popup-title {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--cyan2);
+  white-space: nowrap;
+}
+
+.vmap-popup-alert {
+  padding: 0 7px;
+  border: 1px solid rgba(251, 77, 99, 0.5);
+  border-radius: 3px;
+  background: rgba(251, 77, 99, 0.12);
+  color: #ff8a98;
+  font-size: 11px;
+  line-height: 17px;
+  white-space: nowrap;
+}
+
+.vmap-popup-group .vmap-popup-close {
+  margin-left: auto;
+}
+
+.vmap-popup-list {
+  max-height: 240px;
+  overflow-y: auto;
+  margin: 0 -4px;
+  padding: 0 4px;
+  overscroll-behavior: contain;
+}
+
+/* 多车清单：车辆 / 司机 / 作业时间 / 状态 四列，一车一行 */
+.vmap-grow {
+  display: grid;
+  grid-template-columns: 126px 46px minmax(0, 1fr) 50px;
+  gap: 8px;
+  align-items: center;
+  padding: 4px 0;
+  border-bottom: 1px solid rgba(64, 156, 255, 0.12);
+}
+
+.vmap-grow:last-child {
+  border-bottom: 0;
+}
+
+.vmap-gveh {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+}
+
+.vmap-gveh b {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--txt);
+  white-space: nowrap;
+}
+
+.vmap-gveh em {
+  font-style: normal;
+  font-size: 10px;
+  color: var(--sub);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vmap-gdriver {
+  font-size: 12px;
+  color: var(--txt);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vmap-gtime {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--sub);
+}
+
+.vmap-gtime i {
+  font-style: normal;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vmap-gstatus {
+  justify-self: end;
+  padding: 0 6px;
+  border: 1px solid;
+  border-radius: 3px;
+  font-size: 10px;
+  line-height: 16px;
+  white-space: nowrap;
 }
 </style>
