@@ -36,6 +36,8 @@ let infoWindow: any = null
 let markers: any[] = []
 /** 当前打开气泡的点位键：15s 刷新后按坐标回填最新数据，避免弹窗内容变旧 */
 let activeGroupKey: string | null = null
+/** 当前气泡的数据签名：轮询数据未变化时不重建 DOM，避免列表滚动位置被重置 */
+let activeSignature = ''
 
 /** 同一坐标的多个工单合并为一个点位，点击气泡列出该位置的全部司机 / 车辆 / 作业时间 */
 interface MapPointGroup {
@@ -207,12 +209,14 @@ async function initAmap(jsapiKey: string, securityJscode: string) {
   infoWindow = new AMap.InfoWindow({ isCustom: true, offset: new AMap.Pixel(0, -16) })
   infoWindow.on('close', () => {
     activeGroupKey = null
+    activeSignature = ''
   })
 }
 
 function bindClose(root: HTMLElement) {
   root.querySelector('.vmap-popup-close')?.addEventListener('click', () => {
     activeGroupKey = null
+    activeSignature = ''
     infoWindow?.close()
   })
 }
@@ -281,9 +285,26 @@ function buildPopup(g: MapPointGroup): HTMLElement {
   return g.points.length === 1 ? buildSinglePopup(g.points[0]) : buildGroupPopup(g)
 }
 
+function popupSignature(g: MapPointGroup): string {
+  return g.points
+    .map((p) => [
+      p.orderNo,
+      p.plateNo,
+      p.staffName,
+      p.status,
+      p.alarm,
+      p.expectedStartAt,
+      p.startedAt,
+      p.suspendedAt,
+      p.updatedAt
+    ].join('|'))
+    .join(';')
+}
+
 function openInfo(g: MapPointGroup) {
   if (!amap || !infoWindow) return
   activeGroupKey = g.key
+  activeSignature = popupSignature(g)
   infoWindow.setContent(buildPopup(g))
   infoWindow.open(amap, [g.lng, g.latitude])
 }
@@ -335,9 +356,14 @@ function renderAmap() {
   if (activeGroupKey) {
     const fresh = groups.value.find((g) => g.key === activeGroupKey)
     if (fresh) {
-      infoWindow?.setContent(buildPopup(fresh))
+      const sig = popupSignature(fresh)
+      if (sig !== activeSignature) {
+        activeSignature = sig
+        infoWindow?.setContent(buildPopup(fresh))
+      }
     } else {
       activeGroupKey = null
+      activeSignature = ''
       infoWindow?.close()
     }
   }
@@ -505,6 +531,7 @@ onUnmounted(() => {
   markers.forEach((m) => m.setMap(null))
   markers = []
   activeGroupKey = null
+  activeSignature = ''
   infoWindow?.close()
   infoWindow = null
   amap?.destroy()
